@@ -91,6 +91,9 @@ sbatch experiments/hype.slurm
 sbatch experiments/hype-versions.slurm
 # mpi-opt-3 with 1, 2 and 4 regions per thread against mpi-opt-2:
 sbatch experiments/hype-regions.slurm
+# Both of the last two in one experiment, on up to 3 nodes, then on 4:
+sbatch experiments/hype-all.slurm
+sbatch experiments/hype-all-4nodes.slurm
 ```
 
 Results go to `experiments/results/hype-JOBID/`:

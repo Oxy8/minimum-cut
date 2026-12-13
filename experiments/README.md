@@ -16,6 +16,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype.slurm` | Slurm job for the `hype` partition of PCAD: sequential, `ai` and `opt` (1, 2 and 4 nodes). |
 | `hype-versions.slurm` | Slurm job comparing `ai`, `opt`, `opt2` and `opt3` on the same cores. |
 | `hype-regions.slurm` | Slurm job comparing `opt3` with 1, 2 and 4 regions per thread against `opt2`. |
+| `hype-all.slurm`, `hype-all-4nodes.slurm` | Both comparisons above in one experiment, split into a part on up to 3 nodes and a part on 4. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -176,6 +177,32 @@ python3 experiments/report.py experiments/results/hype-regions-JOBID --baseline 
 
 The stats files (`stats/*-opt3*-block.txt`) give each variant's sweeps, label
 rounds and region layout.
+
+## Both in one, split by nodes: `hype-all.slurm`
+
+The two jobs above each need all 4 nodes at once, so they wait while any
+node is busy. `hype-all.slurm` runs both comparisons together: the
+sequential program, `ai`, `opt`, `opt2`, and `opt3` with 4, 1 and 2 regions
+per thread (`opt3`, `opt3-k1`, `opt3-k2`). It is split by node count:
+
+| Job | Nodes | Configurations | Sequential |
+|---|---|---|---|
+| `hype-all.slurm` | 3 | 1x1, 1x4, 1x10, 1x20, 1x40, 2x40, 2x80, 3x60, 3x120 | timed |
+| `hype-all-4nodes.slurm` | 4 | 4x80, 4x160 | skipped |
+
+```sh
+sbatch experiments/hype-all.slurm           # can start while one node is busy
+# once that one is running (so it is not held back for the 4-node job):
+sbatch experiments/hype-all-4nodes.slurm
+# one set of tables from both folders:
+python3 experiments/report.py experiments/results/hype-all-JOB1 \
+    experiments/results/hype-all-JOB2 --ratio opt2/opt --ratio opt3/opt2 \
+    --ratio opt3-k1/opt2 --ratio opt3/opt3-k1 --ratio opt3-k2/opt3-k1
+```
+
+`report.py` joins the folders. It checks that the inputs are the same files
+(`inputs.csv` lists their SHA-256), and computes the 4-node speedups from the
+sequential time measured in the 3-node folder.
 
 ## What Hype showed
 

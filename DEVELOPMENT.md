@@ -531,6 +531,11 @@ size.
 | `experiments/hype.slurm` | sequential, AI and `opt` | 1x1 to 4x160, with both socket distributions |
 | `experiments/hype-versions.slurm` | AI, `opt`, `opt2` and `opt3` on the same cores | `1x20` is 20 MPI ranks, or 2 ranks × 10 threads for `opt3` |
 | `experiments/hype-regions.slurm` | `opt2` and `opt3` with 1, 2 and 4 regions per thread | the same, without `1x1` |
+| `experiments/hype-all.slurm` + `hype-all-4nodes.slurm` | both of the above and the sequential program | up to 3 nodes, then 4 nodes |
+
+The jobs that need all 4 nodes kept waiting while one node was busy with
+another user's long job. The combined experiment is therefore split into a
+part on up to 3 nodes and a part on 4, and `report.py` joins the folders.
 
 `hype-versions.slurm` has an optional ablation: `opt3` with 2 regions per
 thread, and unpinned.

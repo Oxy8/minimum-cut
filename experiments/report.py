@@ -4,6 +4,10 @@ summary.csv of one or more benchmark.py runs.
 
   python3 experiments/report.py experiments/results/hype-12345 [more runs...]
 
+Several directories are joined into one set of tables, e.g. the two parts of
+hype-all.slurm (up to 3 nodes, and 4 nodes); speedups for a part without
+the sequential program use the sequential time of another part.
+
 Writes report.md (and PNG charts) into the first directory given, or --output.
 Per instance: time of every program and configuration (mean ± sample standard
 deviation of the measured runs; for MPI + OpenMP programs also ranks x
@@ -18,10 +22,28 @@ from pathlib import Path
 
 
 def load(folders):
+    """Rows of every summary.csv. Runs split over several jobs (say, up to 3
+    nodes in one and 4 nodes in another) are joined: their inputs must be the
+    same files (inputs.csv), and rows without a speedup get one from the
+    sequential time measured in another folder."""
     rows = []
+    digests = {}
     for folder in folders:
         with (folder / "summary.csv").open() as file:
             rows.extend(csv.DictReader(file))
+        inputs = folder / "inputs.csv"
+        if inputs.exists():
+            with inputs.open() as file:
+                for entry in csv.DictReader(file):
+                    seen = digests.setdefault(entry["instance"], (entry["sha256"], folder))
+                    if seen[0] != entry["sha256"]:
+                        raise SystemExit(f"{entry['instance']} differs between {seen[1]} and {folder}")
+    sequential = {r["instance"]: float(r["mean_seconds"]) for r in rows if r["program"] == "sequential"}
+    for r in rows:
+        if r["program"] != "sequential" and r.get("speedup") in ("", None) and r["instance"] in sequential:
+            speedup = sequential[r["instance"]] / float(r["mean_seconds"])
+            r["speedup"] = str(speedup)
+            r["efficiency"] = str(speedup / int(r["ranks"]))
     return rows
 
 
