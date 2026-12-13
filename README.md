@@ -1,8 +1,9 @@
 # Grid minimum cut: sequential, AI-generated MPI and optimized MPI
 
-Trabalho 3 of PCAD (parallel programming with MPI). Three programs solve the
-same problem, with the same input, output, errors and timing: an exact minimum
-source-sink cut and a feasible maximum flow on a capacitated 4-connected grid.
+Three programs solve the same problem, with the same input, output, errors and
+timing: an exact minimum source-sink cut and a feasible maximum flow on a
+capacitated 4-connected grid. The MPI versions target the `hype` partition of
+the PCAD cluster.
 
 | Path | What it is |
 |---|---|
