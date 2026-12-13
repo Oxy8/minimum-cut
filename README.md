@@ -89,6 +89,8 @@ CONFIGS="1x1 1x4 2x40" sbatch --nodes=2 --time=00:30:00 experiments/hype.slurm \
 sbatch experiments/hype.slurm
 # The AI version against the three optimized versions, on the same cores (3 to 4 hours):
 sbatch experiments/hype-versions.slurm
+# mpi-opt-3 with 1, 2 and 4 regions per thread against mpi-opt-2:
+sbatch experiments/hype-regions.slurm
 ```
 
 Results go to `experiments/results/hype-JOBID/`:

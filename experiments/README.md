@@ -15,6 +15,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `benchmark.py` | Times the programs on identical inputs and checks every result. |
 | `hype.slurm` | Slurm job for the `hype` partition of PCAD: sequential, `ai` and `opt` (1, 2 and 4 nodes). |
 | `hype-versions.slurm` | Slurm job comparing `ai`, `opt`, `opt2` and `opt3` on the same cores. |
+| `hype-regions.slurm` | Slurm job comparing `opt3` with 1, 2 and 4 regions per thread against `opt2`. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -126,6 +127,55 @@ bottleneck rerun after the final strip rule in
 `results/local-6cores-versions-bottleneck-20261213`. The folder's `NOTE.md`
 explains both, and `mpi-opt-2/README.md` and `mpi-opt-3/README.md`
 summarise them.
+
+## Regions per thread: `hype-regions.slurm`
+
+`opt3` cuts each rank's block into 4 regions per thread so that its threads
+can balance uneven work. More regions also mean more pieces for the flow and
+the labels to cross, so more sweeps and label rounds, each ending in an
+`MPI_Allreduce`. The quick check of `hype-versions.slurm` (job 844857,
+`noise` 256x256 on 2x40) showed the cost: `opt3` took 0.097 s against
+`opt2`'s 0.061 s. Counted locally on the same input and the same cut (counts
+do not depend on the machine):
+
+| Program at 2x40 | Pieces | Sweeps | Label rounds |
+|---|---|---|---|
+| `opt2`: 40 ranks | 40 | 19 | 137 |
+| `opt3`: 4 ranks, 1 region per thread | 40 | 26 | 227 |
+| `opt3`: 4 ranks, 2 regions per thread | 80 | 24 | 229 |
+| `opt3`: 4 ranks, 4 regions per thread (default) | 160 | 35 | 440 |
+
+The number 4 was tuned on 1000x1000 with 6 threads, where a region holds about
+42,000 cells. On Hype, regions shrink as cores grow: on 1000x1000 from about
+62,000 cells at 1x4 to about 1,500 at 4x160. This job measures where finer
+regions stop paying off. It runs four programs on the same cores:
+
+| Name | Program | Regions per thread |
+|---|---|---|
+| `opt2` | `mpi-opt-2` (the baseline here) | (one block per rank) |
+| `opt3-k1` | `mpi-opt-3` | 1: as many pieces as `opt2` |
+| `opt3-k2` | `mpi-opt-3` | 2 |
+| `opt3` | `mpi-opt-3` | 4 (its default) |
+
+`opt3-k1` against `opt2` isolates threads against ranks on an equal number of
+pieces; `opt3` and `opt3-k2` against `opt3-k1` show what finer regions gain or
+cost. The configurations are those of `hype-versions.slurm` without `1x1`,
+where every variant uses a single region. It changes no program and no tool:
+the variants are the same binary with `GRID_CUT_REGIONS_PER_THREAD` set.
+
+```sh
+# Quick check (2 nodes, a few minutes):
+CONFIGS="1x4 2x40" sbatch --nodes=2 --time=00:30:00 experiments/hype-regions.slurm \
+    --sizes 256x256 --families noise
+# Everything: 1x4 to 4x160 on 512x512 and 1000x1000:
+sbatch experiments/hype-regions.slurm
+# Tables, gains over opt2 and between the variants:
+python3 experiments/report.py experiments/results/hype-regions-JOBID --baseline opt2 \
+    --ratio opt3/opt3-k1 --ratio opt3-k2/opt3-k1
+```
+
+The stats files (`stats/*-opt3*-block.txt`) give each variant's sweeps, label
+rounds and region layout.
 
 ## What Hype showed
 

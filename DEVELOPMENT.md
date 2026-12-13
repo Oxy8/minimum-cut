@@ -495,12 +495,42 @@ noise gained 1.57x and transit 1.38x over `opt2`.
 regions needed 69 sweeps against 35. The Hype job's ablation (2 regions per
 thread) measures whether fewer regions are better there.
 
+**First run on Hype** (job 844857, the quick check of
+`hype-versions.slurm`: `noise` 256x256 on 1x4 and 2x40). No failed runs, and
+the placement lines show the pinning working as designed:
+- each `opt2` rank on its own core with both hardware threads (`cpus 0,20`,
+  `1,21`, …);
+- each `opt3` rank on one socket (`0-9,20-29` and `10-19,30-39`) with its 10
+  threads one per core.
+
+At 2x40, `opt2` took 0.061 s against `opt`'s 0.078 s, so pinning gained
+1.27x there, where locally it had been within ±5 %. `opt3` took 0.097 s,
+slower than `opt2` (0.63x). Counting sweeps and label rounds locally on the
+same input and the same cut showed why. `opt3` does no more search-tree work
+(2.59 million steps against 3.04), but its 4 regions per thread make 160
+pieces against `opt2`'s 40. It needed 35 sweeps and 440 label rounds against
+19 and 137, and every label round ends in an `MPI_Allreduce` across the
+nodes. On a grid this small there is little uneven work for the threads to
+balance, so the finer cut costs without paying back.
+
+Even with one region per thread (40 pieces) `opt3` needed 227 label rounds.
+Each rank's block is cut separately, so the pieces form a 4x10 arrangement
+instead of `opt2`'s 5x8.
+
+This raised a question the local tuning could not answer. The tuned regions
+held about 42,000 cells; on Hype they range from about 62,000 cells (1000x1000
+on 4 cores) to about 400 (512x512 on 4 nodes). `experiments/hype-regions.slurm`
+measures `opt3` with 1, 2 and 4 regions per thread against `opt2` in every
+configuration. The aim is a rule that chooses the number of regions from their
+size.
+
 ## 8. Experiments for Hype
 
 | Job | Compares | Configurations |
 |---|---|---|
 | `experiments/hype.slurm` | sequential, AI and `opt` | 1x1 to 4x160, with both socket distributions |
 | `experiments/hype-versions.slurm` | AI, `opt`, `opt2` and `opt3` on the same cores | `1x20` is 20 MPI ranks, or 2 ranks × 10 threads for `opt3` |
+| `experiments/hype-regions.slurm` | `opt2` and `opt3` with 1, 2 and 4 regions per thread | the same, without `1x1` |
 
 `hype-versions.slurm` has an optional ablation: `opt3` with 2 regions per
 thread, and unpinned.
