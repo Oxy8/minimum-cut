@@ -204,6 +204,14 @@ python3 experiments/report.py experiments/results/hype-all-JOB1 \
 (`inputs.csv` lists their SHA-256), and computes the 4-node speedups from the
 sequential time measured in the 3-node folder.
 
+When all 4 nodes are free, `hype-all-1-2-3-4nodes.slurm` runs both parts as
+one job (every configuration, sequential included, one results folder), with
+a 20-hour limit so that it cannot be cut short:
+
+```sh
+sbatch experiments/hype-all-1-2-3-4nodes.slurm
+```
+
 ## What Hype showed
 
 A smoke test (job 844826: `noise` 256x256 with 1x1, 1x4 and 2x40, all three

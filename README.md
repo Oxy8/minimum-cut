@@ -94,6 +94,8 @@ sbatch experiments/hype-regions.slurm
 # Both of the last two in one experiment, on up to 3 nodes, then on 4:
 sbatch experiments/hype-all-1-2-3nodes.slurm
 sbatch experiments/hype-all-4nodes.slurm
+# or, when all 4 nodes are free, both parts as one job (up to 20 hours):
+sbatch experiments/hype-all-1-2-3-4nodes.slurm
 ```
 
 Results go to `experiments/results/hype-JOBID/`:
