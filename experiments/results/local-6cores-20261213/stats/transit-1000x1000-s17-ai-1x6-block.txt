@@ -1,0 +1,2 @@
+solve_seconds 1.185070505
+layout 2x3 sweeps 16+2 relabel_rounds 113

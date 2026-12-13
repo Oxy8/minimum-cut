@@ -1,0 +1,4 @@
+solve_seconds 0.235465958
+layout 2x2 crossing 1 alignment 0.921845574388 sweeps 19+0 relabel_rounds 133 nodes 1
+work tree 8472576 push 50141280 switches 4 global_relabels 212 gaps 409 augmentations 5385 orphans 487078
+stage max/mean seconds: layout+distribute=0.002267533/0.00073683325 build=0.001401601/0.00084105475 drain=0.076246502/0.04093687 relabel=0.102151794/0.07396649875 ghost push=0.111033156/0.0532748775 flow exchange=0.110288892/0.0580789905 collect=0.002908224/0.00173355825

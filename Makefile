@@ -23,3 +23,12 @@ mpi-opt-test: all
 
 mpi-opt-clean:
 	$(MAKE) -C mpi-opt clean
+
+# Every program, then a quick local comparison of all three (5 measured runs
+# each, every result checked; see experiments/README.md for Hype).
+.PHONY: everything compare
+everything: all mpi mpi-opt
+
+compare: everything
+	python3 experiments/benchmark.py --output experiments/results/local-$$(date +%Y%m%d-%H%M%S) \
+	    --configs 1x1 1x2 1x4 --sizes 256x256 512x512

@@ -1,0 +1,30 @@
+# Predicted solve seconds on the model of Hype (experiments/sim/hypesim.py replay, cpu factor 2, ht factor 1.6),
+# from traces of 1000x1000 instances taken on this machine. Columns: family, nodes x ranks, network, AI, optimized, gain.
+segment 1x10 gbe 0.178 0.136 1.31
+segment 1x20 gbe 0.117 0.091 1.29
+segment 1x40 gbe 0.144 0.117 1.23
+segment 2x40 gbe 0.247 0.085 2.91
+segment 2x40 ib 0.092 0.074 1.24
+segment 4x80 gbe 0.318 0.080 3.96
+segment 4x80 ib 0.082 0.054 1.53
+noise 1x10 gbe 1.139 0.941 1.21
+noise 1x20 gbe 0.848 0.778 1.09
+noise 1x40 gbe 0.811 0.668 1.21
+noise 2x40 gbe 0.685 0.443 1.55
+noise 2x40 ib 0.511 0.418 1.22
+noise 4x80 gbe 0.700 0.415 1.69
+noise 4x80 ib 0.417 0.341 1.22
+transit 1x10 gbe 2.143 1.595 1.34
+transit 1x20 gbe 1.855 1.336 1.39
+transit 1x40 gbe 2.230 1.826 1.22
+transit 2x40 gbe 1.638 1.277 1.28
+transit 2x40 ib 1.402 1.164 1.20
+transit 4x80 gbe 2.086 1.281 1.63
+transit 4x80 ib 1.529 0.980 1.56
+bottleneck 1x10 gbe 0.538 0.325 1.66
+bottleneck 1x20 gbe 0.892 0.219 4.08
+bottleneck 1x40 gbe 0.963 0.487 1.98
+bottleneck 2x40 gbe 0.769 0.328 2.35
+bottleneck 2x40 ib 0.605 0.301 2.01
+bottleneck 4x80 gbe 0.951 0.340 2.80
+bottleneck 4x80 ib 0.659 0.245 2.69
