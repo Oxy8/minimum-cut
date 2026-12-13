@@ -53,7 +53,7 @@ class Platform:
     cores: int = 10               # per socket
     threads: int = 2              # per core
     distribution: str = "block:block"
-    cpu_factor: float = 2.0       # target seconds per traced second
+    cpu_factor: float = 1.5       # target seconds per traced second (measured on Hype)
     ht_factor: float = 1.6        # extra slowdown when both hyperthreads of a core are busy
     socket_latency: float = 0.4e-6
     socket_bandwidth: float = 6e9
@@ -494,7 +494,7 @@ def main():
         sub.add_argument("--cores", type=int, default=10, help="per socket")
         sub.add_argument("--threads", type=int, default=2, help="per core")
         sub.add_argument("--distribution", default="block:block")
-        sub.add_argument("--cpu-factor", type=float, default=2.0)
+        sub.add_argument("--cpu-factor", type=float, default=1.5)
         sub.add_argument("--ht-factor", type=float, default=1.6)
         sub.add_argument("--json", action="store_true")
         sub.add_argument("-v", "--verbose", action="store_true")

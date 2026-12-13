@@ -6,6 +6,10 @@ the AI-generated MPI version in `mpi/`. This directory starts from `mpi/` and
 changes the code itself; the method (parallel region discharge with distance
 labels counted in block boundaries, two phases) stays the same.
 
+Two later versions build on this one: `mpi-opt-2/` adds pinning of every rank
+to cores (Slurm on Hype does not do it), and `mpi-opt-3/` adds OpenMP threads
+that balance the work of a sweep inside each rank. Each has its own README.
+
 ## Build, run, test
 
 ```sh
@@ -81,8 +85,8 @@ profiles (`gprof`) and traces replayed on a model of Hype with 20 to 80 ranks,
      sink capacity on one side of a boundary; their difference is the flow
      that must cross that boundary (a transport distance in one dimension).
      - With the source on the left and the sink on the right (`transit`),
-       this means few columns. For 10 ranks, 2x5 instead of 5x2: 1.6 s
-       instead of 2.1 s on the model of Hype. For 6 ranks, 2x3 instead of
+       this means few columns. For 10 ranks, 2x5 instead of 5x2: 1.20 s
+       instead of 1.64 s on the model of Hype. For 6 ranks, 2x3 instead of
        3x2: 0.92 s instead of 1.10 s here.
      - With terminals everywhere there is no direction. The tie then goes
        to fewer columns, as in the AI version, so that the comparison
@@ -91,8 +95,8 @@ profiles (`gprof`) and traces replayed on a model of Hype with 20 to 80 ranks,
        - locally, with 6 ranks, `noise` 1000x1000 took 0.56 s with 3x2 and
          0.62 s with 2x3, but `noise` 512x512 took 0.15 s with 3x2 and
          0.14 s with 2x3;
-       - on the model of Hype, `noise` with 20 ranks took 0.60 s with 5x4
-         and 0.78 s with 4x5, but with 40 ranks 0.81 s with 8x5 and 0.67 s
+       - on the model of Hype, `noise` with 20 ranks took 0.45 s with 5x4
+         and 0.58 s with 4x5, but with 40 ranks 0.61 s with 8x5 and 0.50 s
          with 5x8.
 
        Each orientation won about half of the cases measured (fewer columns:
@@ -105,7 +109,7 @@ profiles (`gprof`) and traces replayed on a model of Hype with 20 to 80 ranks,
        with a wall with openings.
 
      Each strip can then solve its part almost alone. On `bottleneck` this
-     gives 1x80 instead of 8x10: 0.34 s instead of 0.60 s on 4 nodes of the
+     gives 1x80 instead of 8x10: 0.29 s instead of 0.47 s on 4 nodes of the
      model. With 2 ranks, the split now follows the flow: 1x2 instead of
      2x1, which cut the grid exactly at the wall (0.08 s instead of the AI's
      1.7 s). When the cuts do not line up (`transit`: random capacities),
@@ -118,9 +122,15 @@ profiles (`gprof`) and traces replayed on a model of Hype with 20 to 80 ranks,
    (`--distribution=block:cyclic` included). With `GRID_CUT_ONE_PER_CORE=1`,
    ranks bound to the two hyperthreads of one core leave the work to one of
    them; here (12 ranks bound to 6 cores) that was 3 to 6 % faster on `noise`
-   and `bottleneck` but 9 % slower on `transit`, so it is off by default and
-   left as an experiment for Hype. Ranks without a block wait at the end
-   without spinning, so they do not slow down the rank sharing their core.
+   and `bottleneck` but 9 % slower on `transit`, so it is off by default.
+   Ranks without a block wait at the end without spinning, so they do not
+   slow down the rank sharing their core.
+
+   On Hype, Slurm does not pin ranks to cores (`--cpu-bind` has no effect;
+   see `experiments/README.md`). Each rank's socket is read once, at startup,
+   so the socket-aware placement holds only while Linux leaves the ranks
+   where they started. Placement by node is unaffected, and
+   `GRID_CUT_ONE_PER_CORE` does nothing there.
 
 ### Input and output
 
@@ -141,10 +151,10 @@ profiles (`gprof`) and traces replayed on a model of Hype with 20 to 80 ranks,
 | 1 to 5 together | `bottleneck` 1000x1000, 2 ranks: 1.71 s down to 0.080 s (21x). `noise`, 2 ranks: 1.67 s down to 1.12 s (1.49x); 4 ranks: 0.97 s down to 0.69 s (1.42x). `transit`, 2 ranks: 2.02 s down to 1.38 s (1.46x). | Locally, with the same layout as the AI version (1x2 and 2x2), so the layout plays no part. |
 | 5: engines | With 1 rank: `segment` 1.31x, `transit` 1.29x, `bottleneck` 1.17x, `noise` 1.13x. The later switch during ghost pushes: `noise` with 2 ranks went from 1.67 s to 1.09 s. | Locally. One rank means one block and no messages, so only the engines differ. |
 | 3: sideways step | `transit` with 4 to 6 ranks: 2 to 4 % faster, within the run-to-run variation. `noise` and `bottleneck`: no measurable difference. | Locally, with `GRID_CUT_SIDEWAYS=0` against the default. |
-| 6: strips | `bottleneck` with 20, 40 and 80 ranks (4 nodes): 0.57, 0.67 and 0.60 s with the AI version's layout (4x5, 5x8, 8x10), against 0.22, 0.49 and 0.34 s with strips. | On the model of Hype; both runs use the optimized code. |
-| 6: ties follow the flow | `transit`: 2.19 s down to 1.60 s with 10 ranks (model), and 1.10 s down to 0.92 s with 6 ranks (locally), compared with an earlier rule that preferred fewer rows. Against the AI version the effect is none, because the AI already picks these layouts by its own rule. | Model of Hype and locally. |
+| 6: strips | `bottleneck` with 20, 40 and 80 ranks (4 nodes): 0.43, 0.50 and 0.47 s with the AI version's layout (4x5, 5x8, 8x10), against 0.16, 0.37 and 0.29 s with strips. | On the model of Hype; both runs use the optimized code. |
+| 6: ties follow the flow | `transit`: 1.64 s down to 1.20 s with 10 ranks (model), and 1.10 s down to 0.92 s with 6 ranks (locally), compared with an earlier rule that preferred fewer rows. Against the AI version the effect is none, because the AI already picks these layouts by its own rule. | Model of Hype and locally. |
 | 7: placement | Not measurable on one machine. One computing rank per core: 3 to 6 % faster on `noise` and `bottleneck`, 9 % slower on `transit`, so it is off by default. | Locally, 12 ranks bound to 6 cores. |
-| 8: distribution and collection | `segment` (solves quickly, so moving the data dominates), 4 nodes x 80 ranks: with Gigabit Ethernet, 0.259 s down to 0.080 s from the encoding alone (3.2x). With InfiniBand, encoding is 7 % slower (0.050 s against 0.054 s). | On the model of Hype, with `GRID_CUT_ENCODE=never` against the default. |
+| 8: distribution and collection | `segment` (solves quickly, so moving the data dominates), 4 nodes x 80 ranks: over Gigabit Ethernet, which Hype uses, 0.253 s down to 0.075 s from the encoding alone (3.4x). On the InfiniBand model, encoding would be 7 % slower (0.040 s against 0.038 s). | On the model of Hype, with `GRID_CUT_ENCODE=never` against the default. |
 
 Changes 1 to 4 (drain before push, labels breadth-first, banded pushes, no
 work without news) were built one on top of another. Only their combined
@@ -184,20 +194,21 @@ hurt another:
     in phase 1).
   - With 4 ranks it needs more (20 against 14).
 - **`noise` with 20 ranks on the model of Hype** wins by only 1.09x
-  (0.78 s against 0.85 s).
+  (0.58 s against 0.64 s).
   - With the layout the AI version also uses (4x5), only about 30 % of the
     time is computation. The rest is spent waiting in label rounds and
     their reductions, and in the neighbour exchanges.
   - The slowest rank changes from one sweep to the next, because whichever
     block receives excess does a burst of work. A static split into equal
     blocks cannot even this out.
-  - The other tied layout, 5x4, would take 0.60 s, but no rule found
+  - The other tied layout, 5x4, would take 0.45 s, but no rule found
     beforehand which orientation is faster (see change 6).
 - **Encoding on a fast network.** On the InfiniBand model, encoding the
   blocks for other nodes costs more than it saves: `segment` with 4 nodes
-  takes 0.054 s against 0.050 s with plain integers. If Hype turns out to
-  have InfiniBand, run with `GRID_CUT_ENCODE=never`. The Slurm job records
-  the network in `metadata.json`.
+  takes 0.040 s against 0.038 s with plain integers. Hype's InfiniBand port
+  is down and MPI runs over Gigabit Ethernet, where encoding pays off, so
+  this does not apply there. On a cluster with working InfiniBand, run with
+  `GRID_CUT_ENCODE=never`.
 - **Phase 2 on `bottleneck` with strips** takes 38 to 47 sweeps with 40 to
   80 ranks. Stranded excess spreads one strip per sweep toward the few
   strips that still have capacity back to the source. Region discharge only
@@ -236,16 +247,23 @@ At 512x512 the gains are:
 ### Predicted for Hype
 
 These are traces of the 1000x1000 instances replayed on the model in
-`experiments/sim/`, in seconds (AI / optimized). For 2 and 4 nodes there
-are two network models: GbE (Gigabit Ethernet) and IB (InfiniBand).
+`experiments/sim/`, in seconds (AI / optimized). The model was calibrated
+with the smoke test on Hype: its CPUs take 1.5 times as long as the machine
+the traces were taken on, and MPI between nodes runs over Gigabit Ethernet
+because the InfiniBand port is down (see `experiments/README.md`).
 
-| Instance | 1x10 | 1x20 | 1x40 | 2x40 GbE / IB | 4x80 GbE / IB |
+| Instance | 1x10 | 1x20 | 1x40 | 2x40 | 4x80 |
 |---|---|---|---|---|---|
-| segment | 0.178 / 0.136 | 0.117 / 0.091 | 0.144 / 0.117 | 0.247 / 0.085, 0.092 / 0.074 | 0.318 / 0.080, 0.082 / 0.054 |
-| noise | 1.139 / 0.941 | 0.848 / 0.778 | 0.811 / 0.668 | 0.685 / 0.443, 0.511 / 0.418 | 0.700 / 0.415, 0.417 / 0.341 |
-| transit | 2.143 / 1.595 | 1.855 / 1.336 | 2.230 / 1.826 | 1.638 / 1.277, 1.402 / 1.164 | 2.086 / 1.281, 1.529 / 0.980 |
-| bottleneck | 0.538 / 0.325 | 0.892 / 0.219 | 0.963 / 0.487 | 0.769 / 0.328, 0.605 / 0.301 | 0.951 / 0.340, 0.659 / 0.245 |
+| segment | 0.135 / 0.102 | 0.090 / 0.068 | 0.110 / 0.088 | 0.226 / 0.072 | 0.300 / 0.075 |
+| noise | 0.856 / 0.706 | 0.639 / 0.584 | 0.611 / 0.502 | 0.561 / 0.344 | 0.601 / 0.338 |
+| transit | 1.609 / 1.197 | 1.395 / 1.004 | 1.678 / 1.375 | 1.296 / 0.999 | 1.724 / 1.057 |
+| bottleneck | 0.405 / 0.244 | 0.671 / 0.165 | 0.725 / 0.366 | 0.621 / 0.257 | 0.790 / 0.290 |
 
-The optimized version is faster in all 28 cases, by 1.09x to 4.08x. These
-are predictions from a model whose CPU and hyperthread factors are guesses;
-the runs on Hype (`experiments/hype.slurm`) are the measurement.
+The optimized version is faster in all 20 cases, by 1.09x to 4.08x:
+- **one node:** 1.09x to 1.39x, except `bottleneck` (1.66x to 4.08x);
+- **two and four nodes:** 1.30x to 4.01x, where moving less data over
+  Gigabit Ethernet adds to the algorithmic gains.
+
+The model still guesses the cost of two ranks sharing a core (`--ht-factor
+1.6`), and it assumes ranks pinned in Slurm's order, which Hype does not do.
+The runs on Hype (`experiments/hype.slurm`) are the measurement.
