@@ -1,0 +1,2 @@
+solve_seconds 4.301336056
+layout 1x1 sweeps 1+1 relabel_rounds 4

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Times the sequential reference, the AI MPI version and the optimized MPI
-version on identical inputs, and checks every result.
+versions on identical inputs, and checks every result.
 
 For every instance and configuration (nodes x ranks, socket distribution),
 each MPI program runs `--warmups` times unmeasured and then `--repeats` times;
@@ -27,7 +27,15 @@ Examples:
   # local, a quick look (MPICH from .mpi):
   python3 experiments/benchmark.py --output experiments/results/local \\
       --configs 1x1 1x2 1x4 --sizes 256x256 512x512 --repeats 5
-  # Hype: see experiments/hype.slurm
+  # Hype: see experiments/hype.slurm and experiments/hype-versions.slurm
+
+A configuration NODESxRANKS names the cores used: NODES nodes, RANKS/NODES
+per node. MPI programs run one rank per core (per hardware thread beyond the
+cores). Programs named with --hybrid (MPI + OpenMP, mpi-opt-3) use the same
+cores as one rank per socket with OMP_NUM_THREADS threads each (one rank per
+node if the cores of a node do not split evenly over its sockets): 1x20 is
+20 MPI ranks for the others and 2 ranks x 10 threads for them. runs.csv and
+summary.csv give the MPI ranks and threads per rank of every run.
 """
 import argparse
 import csv
@@ -81,11 +89,35 @@ class Config:
         return f"{self.nodes}x{self.ranks}@{self.sockets}"
 
 
-def launch_prefix(args, config):
+def shape(args, config, hybrid):
+    """(MPI ranks, ranks per node, threads per rank) of a program in a configuration."""
     per_node = config.ranks // config.nodes
-    bind = "cores" if per_node <= args.cores_per_node else "threads"
-    return shlex.split(args.launcher.format(nodes=config.nodes, ranks=config.ranks, per_node=per_node,
-                                            bind=bind, sockets=config.sockets))
+    if not hybrid:
+        return config.ranks, per_node, 1
+    ranks_per_node = args.hybrid_ranks_per_node or args.sockets_per_node
+    if per_node % ranks_per_node or per_node < ranks_per_node:
+        ranks_per_node = 1
+    return config.nodes * ranks_per_node, ranks_per_node, per_node // ranks_per_node
+
+
+def launch_prefix(args, config, hybrid=False):
+    ranks, per_node, threads = shape(args, config, hybrid)
+    cores_used = config.ranks // config.nodes
+    bind = "cores" if cores_used <= args.cores_per_node else "threads"
+    cpus_per_task = args.cpus_per_node // per_node if hybrid else 1
+    template = args.hybrid_launcher if hybrid and args.hybrid_launcher else args.launcher
+    return shlex.split(template.format(nodes=config.nodes, ranks=ranks, per_node=per_node, bind=bind,
+                                       sockets=config.sockets, cpus_per_task=cpus_per_task))
+
+
+def environment_of(args, name, config, extra=None):
+    """The environment of a run: OMP_NUM_THREADS for hybrid programs, --env settings, extra."""
+    environment = dict(os.environ)
+    if name in args.hybrid:
+        environment["OMP_NUM_THREADS"] = str(shape(args, config, True)[2])
+    environment.update(args.environments.get(name, {}))
+    environment.update(extra or {})
+    return environment
 
 
 def run_once(command, path, result_path, timeout, environment=None):
@@ -113,6 +145,14 @@ def program(text):
     return name, Path(path).resolve()
 
 
+def setting(text):
+    name, _, assignment = text.partition(":")
+    variable, _, value = assignment.partition("=")
+    if not name or not variable or "=" not in assignment:
+        raise argparse.ArgumentTypeError(f"expected NAME:VARIABLE=VALUE, got {text!r}")
+    return name, variable, value
+
+
 def network_information():
     commands = {
         "ip_link": ["ip", "-br", "link"],
@@ -138,11 +178,23 @@ def main():
     parser.add_argument("--baseline", default="ai", help="program that gains are measured against")
     parser.add_argument("--reference", type=Path, default=ROOT / "sequential" / "build" / "grid_cut")
     parser.add_argument("--launcher", default="mpiexec -n {ranks}",
-                        help="MPI launch prefix; may use {nodes} {ranks} {per_node} {bind} {sockets}")
+                        help="MPI launch prefix; may use {nodes} {ranks} {per_node} {bind} {sockets} "
+                             "{cpus_per_task}")
+    parser.add_argument("--hybrid-launcher",
+                        help="launch prefix for --hybrid programs (default --launcher); {cpus_per_task} is the "
+                             "node's hardware threads divided by its ranks")
+    parser.add_argument("--hybrid", nargs="+", default=[],
+                        help="names of MPI + OpenMP programs (one rank per socket, threads for the rest)")
+    parser.add_argument("--env", type=setting, action="append", default=[], dest="settings",
+                        help="NAME:VARIABLE=VALUE, an environment setting for program NAME (repeatable)")
     parser.add_argument("--sequential-launcher", default="", help="prefix for the reference, e.g. srun ...")
     parser.add_argument("--configs", type=Config, nargs="+", default=[Config("1x1"), Config("1x2"), Config("1x4")],
                         help="NODESxRANKS[@block|@cyclic]")
     parser.add_argument("--cores-per-node", type=int, default=20)
+    parser.add_argument("--cpus-per-node", type=int, default=40, help="hardware threads per node")
+    parser.add_argument("--sockets-per-node", type=int, default=2)
+    parser.add_argument("--hybrid-ranks-per-node", type=int, default=0,
+                        help="MPI ranks per node of hybrid programs (default: one per socket)")
     parser.add_argument("--sizes", type=harness.grid_size, nargs="+", default=[(256, 256), (512, 512), (1000, 1000)])
     parser.add_argument("--families", choices=harness.FAMILIES, nargs="+", default=list(harness.FAMILIES))
     parser.add_argument("--seeds", type=int, nargs="+", default=[17])
@@ -158,6 +210,13 @@ def main():
     if not args.programs:
         args.programs = [("ai", (ROOT / "mpi" / "build" / "grid_cut_mpi").resolve()),
                          ("opt", (ROOT / "mpi-opt" / "build" / "grid_cut_mpi_opt").resolve())]
+    args.environments = {}
+    for name, variable, value in args.settings:
+        args.environments.setdefault(name, {})[variable] = value
+    names = {name for name, _ in args.programs}
+    for name in list(args.hybrid) + list(args.environments):
+        if name not in names:
+            parser.error(f"--hybrid or --env names an unknown program: {name}")
     args.reference = args.reference.resolve()
     for _, binary in args.programs + ([] if args.no_reference else [("sequential", args.reference)]):
         if not binary.exists():
@@ -201,10 +260,15 @@ def main():
         "placement": {str(c): {"command": shlex.join(launch_prefix(args, c)),
                                "probe": output_of([*launch_prefix(args, c), "sh", "-c", PROBE])}
                       for c in args.configs},
+        "hybrid_launch": {str(c): {"command": shlex.join(launch_prefix(args, c, True)),
+                                   "ranks_per_node_threads": shape(args, c, True)[1:]}
+                          for c in args.configs} if args.hybrid else {},
+        "program_environment": args.environments,
     }
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
-    key_columns = ["instance", "family", "width", "height", "seed", "program", "nodes", "ranks", "sockets"]
+    key_columns = ["instance", "family", "width", "height", "seed", "program", "nodes", "ranks", "sockets",
+                   "mpi_ranks", "threads"]
     failures = 0
     with (args.output / "runs.csv").open("w", newline="") as runs_file, \
             (args.output / "summary.csv").open("w", newline="") as summary_file, \
@@ -231,18 +295,20 @@ def main():
                     sequential_mean = None
 
                     def measure(entries):
-                        """entries: list of (program name, config, command). Runs them in turn."""
+                        """entries: list of (program name, config, command, environment). Runs them in turn."""
                         nonlocal expected, failures
                         samples = {i: [] for i in range(len(entries))}
                         broken = set()
                         for run in range(args.warmups + args.repeats):
                             phase = "warmup" if run < args.warmups else "measured"
-                            for i, (prog, config, command) in enumerate(entries):
+                            for i, (prog, config, command, environment) in enumerate(entries):
                                 if i in broken:
                                     continue
-                                key = [*head, prog, config.nodes, config.ranks, config.sockets]
+                                mpi_ranks, _, threads = shape(args, config, prog in args.hybrid)
+                                key = [*head, prog, config.nodes, config.ranks, config.sockets, mpi_ranks, threads]
                                 try:
-                                    seconds, value, _ = run_once(command, path, result_path, args.timeout)
+                                    seconds, value, _ = run_once(command, path, result_path, args.timeout,
+                                                                 environment)
                                     if expected is not None and value != expected:
                                         raise ValueError(f"value {value} differs from {expected}")
                                     expected = value
@@ -260,16 +326,16 @@ def main():
 
                     if not args.no_reference:
                         one = Config("1x1")
-                        samples = measure([("sequential", one, sequential)])[0]
+                        samples = measure([("sequential", one, sequential, None)])[0]
                         if len(samples) == args.repeats:
                             sequential_mean = statistics.mean(samples)
-                            summary.writerow([*head, "sequential", 1, 1, "block", len(samples), sequential_mean,
+                            summary.writerow([*head, "sequential", 1, 1, "block", 1, 1, len(samples), sequential_mean,
                                               statistics.stdev(samples), min(samples), 1.0, "", 1.0, expected])
                             print(f"{name} sequential: {sequential_mean:.6f} ± {statistics.stdev(samples):.6f} s",
                                   flush=True)
                     for config in args.configs:
-                        prefix = launch_prefix(args, config)
-                        entries = [(prog, config, [*prefix, str(binary)]) for prog, binary in args.programs]
+                        entries = [(prog, config, [*launch_prefix(args, config, prog in args.hybrid), str(binary)],
+                                    environment_of(args, prog, config)) for prog, binary in args.programs]
                         samples = measure(entries)
                         means = {entries[i][0]: statistics.mean(s) for i, s in samples.items()
                                  if len(s) == args.repeats}
@@ -281,17 +347,19 @@ def main():
                             speedup = sequential_mean / mean if sequential_mean else ""
                             gain = means[args.baseline] / mean if args.baseline in means else ""
                             efficiency = speedup / config.ranks if speedup != "" else ""
+                            mpi_ranks, _, threads = shape(args, config, prog in args.hybrid)
                             summary.writerow([*head, prog, config.nodes, config.ranks, config.sockets,
-                                              len(s), mean, deviation, min(s), speedup, gain, efficiency, expected])
+                                              mpi_ranks, threads, len(s), mean, deviation, min(s), speedup, gain,
+                                              efficiency, expected])
                             summary_file.flush()
                             print(f"{name} {prog} {config}: {mean:.6f} ± {deviation:.6f} s"
                                   + (f", gain {gain:.2f}x" if gain != "" else ""), flush=True)
                         # Extra runs, not timed for the summary.
                         for prog, binary in args.programs:
-                            command = [*prefix, str(binary)]
+                            command = [*launch_prefix(args, config, prog in args.hybrid), str(binary)]
                             tag = f"{name}-{prog}-{config.nodes}x{config.ranks}-{config.sockets}"
                             if args.stats:
-                                environment = dict(os.environ, GRID_CUT_STATS="1")
+                                environment = environment_of(args, prog, config, {"GRID_CUT_STATS": "1"})
                                 try:
                                     _, _, stderr = run_once(command, path, result_path, args.timeout, environment)
                                     (args.output / "stats" / f"{tag}.txt").write_text(stderr)
@@ -300,8 +368,9 @@ def main():
                             if args.trace:
                                 folder = args.output / "traces" / tag
                                 folder.mkdir()
-                                environment = dict(os.environ, LD_PRELOAD=str(args.trace), MPITRACE_DIR=str(folder),
-                                                   MPITRACE_POLITE="0")
+                                environment = environment_of(args, prog, config, {
+                                    "LD_PRELOAD": str(args.trace), "MPITRACE_DIR": str(folder),
+                                    "MPITRACE_POLITE": "0"})
                                 try:
                                     run_once(command, path, result_path, args.timeout, environment)
                                 except (OSError, ValueError, subprocess.SubprocessError) as error:

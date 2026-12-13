@@ -1,0 +1,2 @@
+solve_seconds 0.26542767
+layout 3x4 sweeps 32+1 relabel_rounds 377

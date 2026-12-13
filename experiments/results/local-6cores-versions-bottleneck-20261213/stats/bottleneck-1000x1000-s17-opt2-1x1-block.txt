@@ -1,0 +1,5 @@
+solve_seconds 0.13785149
+layout 1x1 crossing 0 alignment -1 sweeps 0+0 relabel_rounds 2 nodes 1
+work tree 3402610 push 0 switches 0 global_relabels 0 gaps 0 augmentations 429 orphans 26757
+stage max/mean seconds: layout+distribute=0.001560114/0.001560114 build=0.005358948/0.005358948 drain=0.061956027/0.061956027 relabel=0.018201454/0.018201454 ghost push=0/0 flow exchange=0/0 collect=0.003535772/0.003535772
+placement rank 0 node 0 pinned cpus 0-1

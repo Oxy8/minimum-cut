@@ -1,0 +1,3 @@
+instance,width,height,family,seed,sha256
+bottleneck-512x512-s17,512,512,bottleneck,17,62121bd21a4f98ebd40ab232f0ee686d1236e7a51dae98909c6eae82bbf77075
+bottleneck-1000x1000-s17,1000,1000,bottleneck,17,878971a970380d97ea828cd20149dbfe0acfc60498fe545104d3b603d45b1551

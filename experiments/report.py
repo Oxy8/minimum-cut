@@ -6,8 +6,10 @@ summary.csv of one or more benchmark.py runs.
 
 Writes report.md (and PNG charts) into the first directory given, or --output.
 Per instance: time of every program and configuration (mean ± sample standard
-deviation of the measured runs), speedup over the sequential reference and
-gain of the optimized version over the AI version.
+deviation of the measured runs; for MPI + OpenMP programs also ranks x
+threads), speedup over the sequential reference when it was measured, the
+gain of every other program over the baseline (the AI version), and with
+--ratio A/B the gain of A over B (B's time / A's time), e.g. opt3/opt2.
 """
 import argparse
 import csv
@@ -36,7 +38,12 @@ def number(text, digits=4):
     return f"{float(text):.{digits}f}" if text not in ("", None) else ""
 
 
-def tables(rows, programs, baseline, target):
+def shape_of(row):
+    threads = int(row.get("threads") or 1)
+    return f" ({row['mpi_ranks']}x{threads})" if threads > 1 else ""
+
+
+def tables(rows, programs, baseline, ratios):
     by_instance = defaultdict(list)
     for row in rows:
         by_instance[row["instance"]].append(row)
@@ -52,26 +59,30 @@ def tables(rows, programs, baseline, target):
             r = sequential[0]
             lines.append(f"Sequential: {number(r['mean_seconds'])} ± {number(r['stdev_seconds'])} s")
             lines.append("")
+        with_speedup = any(r["speedup"] not in ("", None) for r in group if r["program"] != "sequential")
         header = ["config"]
         for p in programs:
-            header += [f"{p} (s)", f"{p} speedup"]
-        header.append(f"gain {target}/{baseline}")
+            header += [f"{p} (s)"] + ([f"{p} speedup"] if with_speedup else [])
+        targets = [p for p in programs if p != baseline]
+        header += [f"{t} vs {baseline}" for t in targets] + [f"{a} vs {b}" for a, b in ratios]
         lines.append("| " + " | ".join(header) + " |")
         lines.append("|" + "---|" * len(header))
         configs = sorted({config_key(r) for r in group if r["program"] != "sequential"})
         for key in configs:
             cells = [config_name(key)]
-            gain = ""
+            means = {}
             for p in programs:
                 match = [r for r in group if r["program"] == p and config_key(r) == key]
                 if match:
                     r = match[0]
-                    cells += [f"{number(r['mean_seconds'])} ± {number(r['stdev_seconds'])}", number(r["speedup"], 2)]
-                    if p == target:
-                        gain = number(r["gain_over_baseline"], 2)
+                    means[p] = float(r["mean_seconds"])
+                    cells.append(f"{number(r['mean_seconds'])} ± {number(r['stdev_seconds'])}{shape_of(r)}")
+                    if with_speedup:
+                        cells.append(number(r["speedup"], 2))
                 else:
-                    cells += ["", ""]
-            cells.append(gain)
+                    cells += [""] * (2 if with_speedup else 1)
+            for a, b in [(t, baseline) for t in targets] + list(ratios):
+                cells.append(f"{means[b] / means[a]:.2f}x" if a in means and b in means else "")
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
     return "\n".join(lines) + "\n"
@@ -118,7 +129,8 @@ def main():
     parser.add_argument("folders", type=Path, nargs="+")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--baseline", default="ai")
-    parser.add_argument("--target", default="opt")
+    parser.add_argument("--ratio", action="append", default=[],
+                        help="A/B: also the gain of program A over program B (repeatable)")
     args = parser.parse_args()
     output = args.output or args.folders[0]
     output.mkdir(parents=True, exist_ok=True)
@@ -127,7 +139,13 @@ def main():
     for row in rows:
         if row["program"] != "sequential" and row["program"] not in programs:
             programs.append(row["program"])
-    (output / "report.md").write_text(tables(rows, programs, args.baseline, args.target))
+    ratios = []
+    for text in args.ratio:
+        a, _, b = text.partition("/")
+        if a not in programs or b not in programs:
+            parser.error(f"--ratio {text}: unknown program")
+        ratios.append((a, b))
+    (output / "report.md").write_text(tables(rows, programs, args.baseline, ratios))
     pictures = charts(rows, programs, output)
     print(f"Wrote {output / 'report.md'}" + (f" and {len(pictures)} charts" if pictures else
                                              " (install matplotlib for charts)"))

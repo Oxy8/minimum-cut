@@ -1,0 +1,117 @@
+{
+  "started": "2026-12-13T16:03:29.172008+00:00",
+  "host": "MoneyVoid",
+  "python": "3.13.5",
+  "git_commit": "0d3e8aab78dacc56d5301efe1cb4dacfcd38471f",
+  "git_status": "M Makefile\n M README.md\n M experiments/README.md\n M experiments/benchmark.py\n M experiments/report.py\n M experiments/results/local-6cores-20261213/simulated-hype.txt\n M experiments/sim/hypesim.py\n M mpi-opt/README.md\n?? experiments/hype-versions.slurm\n?? mpi-opt-2/\n?? mpi-opt-3/\n?? paper/",
+  "programs": {
+    "ai": {
+      "binary": "/home/estevan/Ambientes/grid-mincut/mpi/build/grid_cut_mpi",
+      "sha256": "c81d77dbb1c8c9cc6026aaab3a0a3147a3dfc5240863cd5fc6f930da83dfb4b0",
+      "build": "mpicxx  -O3 -std=c++17 -Wall -Wextra -Wpedantic  -o build/grid_cut_mpi src/main.cpp src/solver.cpp \nc++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    },
+    "opt": {
+      "binary": "/home/estevan/Ambientes/grid-mincut/mpi-opt/build/grid_cut_mpi_opt",
+      "sha256": "7269513b453c64393fa0e8d48ad4c622d51a7af05f9405bbe5142fbbe9b5cc5b",
+      "build": "mpicxx  -O3 -std=c++17 -Wall -Wextra -Wpedantic  -o build/grid_cut_mpi_opt src/main.cpp src/solver.cpp \nc++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    },
+    "opt2": {
+      "binary": "/home/estevan/Ambientes/grid-mincut/mpi-opt-2/build/grid_cut_mpi_opt2",
+      "sha256": "a08137d1dbc5d971e2081738b2063da441eadfc84ed54843f4ba5c0f9d00520a",
+      "build": "mpicxx  -O3 -std=c++17 -Wall -Wextra -Wpedantic  -o build/grid_cut_mpi_opt2 src/main.cpp src/solver.cpp \nc++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    },
+    "opt3": {
+      "binary": "/home/estevan/Ambientes/grid-mincut/mpi-opt-3/build/grid_cut_mpi_opt3",
+      "sha256": "82509c0216078df2a8cf53fc2aa3953ac58555f20ce02bbc130b4397be3dba4d",
+      "build": "mpicxx  -O3 -std=c++17 -Wall -Wextra -Wpedantic -fopenmp  -o build/grid_cut_mpi_opt3 src/main.cpp src/solver.cpp \nc++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    },
+    "sequential": {
+      "binary": "/home/estevan/Ambientes/grid-mincut/sequential/build/grid_cut",
+      "sha256": "77a403de35d49bbe67d42c15246b9f3f51e697990f3dab8b44df73a7279b458b",
+      "build": "g++  -O3 -std=c++17 -Wall -Wextra -Wpedantic  -o build/grid_cut src/grid_cut.cpp \ng++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    }
+  },
+  "compiler_wrapper": "c++ -I/home/estevan/Ambientes/grid-mincut/.mpi/include -L/home/estevan/Ambientes/grid-mincut/.mpi/lib -Wl,-rpath -Wl,/home/estevan/Ambientes/grid-mincut/.mpi/lib -Wl,--enable-new-dtags -lmpi",
+  "mpi_versions": {
+    "mpiexec": "HYDRA build details:\n    Version:                                 5.0.2\n    Release Date:                            Fri Sep 25 20:45:26 UTC 2026\n    CC:                              cc\n    Configure options:                       --with-device=ch4:ucx,ofi --with-pm=hydra:gforker\n    Process Manager:                         pmi\n    Launchers available:                     ssh rsh fork slurm ll lsf sge manual persist\n    Topology libraries available:            hwloc\n    Resource management kernels available:   user slurm ll lsf sge pbs cobalt\n    Demux engines available:                 poll select",
+    "ompi_info": "unavailable: [Errno 2] No such file or directory: 'ompi_info'"
+  },
+  "slurm_version": "unavailable: [Errno 2] No such file or directory: 'srun'",
+  "lscpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           39 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  12\nOn-line CPU(s) list:                     0-11\nVendor ID:                               GenuineIntel\nModel name:                              12th Gen Intel(R) Core(TM) i5-12400F\nCPU family:                              6\nModel:                                   151\nThread(s) per core:                      2\nCore(s) per socket:                      6\nSocket(s):                               1\nStepping:                                5\nCPU(s) scaling MHz:                      74%\nCPU max MHz:                             4400.0000\nCPU min MHz:                             800.0000\nBogoMIPS:                                4992.00\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf tsc_known_freq pni pclmulqdq dtes64 monitor ds_cpl vmx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb intel_pt sha_ni xsaveopt xsavec xgetbv1 xsaves split_lock_detect user_shstk avx_vnni dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp hwp_pkg_req hfi vnmi umip pku ospke waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize arch_lbr ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nL1d cache:                               288 KiB (6 instances)\nL1i cache:                               192 KiB (6 instances)\nL2 cache:                                7.5 MiB (6 instances)\nL3 cache:                                18 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-11\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Mitigation; IBPB before exit to userspace",
+  "numa": "unavailable: [Errno 2] No such file or directory: 'numactl'",
+  "network": {
+    "ip_link": "lo UNKNOWN\nenp3s0 UP\n(addresses removed before publishing)",
+    "ip_addr": "lo UNKNOWN\nenp3s0 UP\n(addresses removed before publishing)",
+    "ibv_devinfo": "unavailable: [Errno 2] No such file or directory: 'ibv_devinfo'",
+    "ucx_info_version": "unavailable: [Errno 2] No such file or directory: 'ucx_info'",
+    "ucx_info_devices": "unavailable: [Errno 2] No such file or directory: 'ucx_info'",
+    "ompi_info": "",
+    "lspci_network": ""
+  },
+  "environment": {},
+  "arguments": {
+    "output": "/tmp/claude-1000/s/925302838392/scratchpad/bench-versions",
+    "programs": "[('ai', PosixPath('/home/estevan/Ambientes/grid-mincut/mpi/build/grid_cut_mpi')), ('opt', PosixPath('/home/estevan/Ambientes/grid-mincut/mpi-opt/build/grid_cut_mpi_opt')), ('opt2', PosixPath('/home/estevan/Ambientes/grid-mincut/mpi-opt-2/build/grid_cut_mpi_opt2')), ('opt3', PosixPath('/home/estevan/Ambientes/grid-mincut/mpi-opt-3/build/grid_cut_mpi_opt3'))]",
+    "baseline": "ai",
+    "reference": "/home/estevan/Ambientes/grid-mincut/sequential/build/grid_cut",
+    "launcher": "mpiexec -n {ranks}",
+    "hybrid_launcher": "None",
+    "hybrid": "['opt3']",
+    "settings": "[]",
+    "sequential_launcher": "",
+    "configs": "[<__main__.Config object at 0x73ee53b19480>, <__main__.Config object at 0x73ee53b195b0>, <__main__.Config object at 0x73ee5389dfd0>]",
+    "cores_per_node": "6",
+    "cpus_per_node": "12",
+    "sockets_per_node": "1",
+    "hybrid_ranks_per_node": "0",
+    "sizes": "[(512, 512), (1000, 1000)]",
+    "families": "['segment', 'noise', 'transit', 'bottleneck']",
+    "seeds": "[17]",
+    "repeats": "5",
+    "warmups": "1",
+    "timeout": "900",
+    "no_reference": "True",
+    "stats": "True",
+    "trace": "None",
+    "environments": "{}"
+  },
+  "sequential_command": "/home/estevan/Ambientes/grid-mincut/sequential/build/grid_cut",
+  "placement": {
+    "1x1@block": {
+      "command": "mpiexec -n 1",
+      "probe": "MoneyVoid rank=0 cpu=0 Cpus_allowed_list:\t0-11"
+    },
+    "1x6@block": {
+      "command": "mpiexec -n 6",
+      "probe": "MoneyVoid rank=1 cpu=8 Cpus_allowed_list:\t0-11\nMoneyVoid rank=0 cpu=4 Cpus_allowed_list:\t0-11\nMoneyVoid rank=2 cpu=6 Cpus_allowed_list:\t0-11\nMoneyVoid rank=5 cpu=11 Cpus_allowed_list:\t0-11\nMoneyVoid rank=3 cpu=7 Cpus_allowed_list:\t0-11\nMoneyVoid rank=4 cpu=0 Cpus_allowed_list:\t0-11"
+    },
+    "1x12@block": {
+      "command": "mpiexec -n 12",
+      "probe": "MoneyVoid rank=0 cpu=8 Cpus_allowed_list:\t0-11\nMoneyVoid rank=1 cpu=2 Cpus_allowed_list:\t0-11\nMoneyVoid rank=2 cpu=4 Cpus_allowed_list:\t0-11\nMoneyVoid rank=6 cpu=0 Cpus_allowed_list:\t0-11\nMoneyVoid rank=7 cpu=6 Cpus_allowed_list:\t0-11\nMoneyVoid rank=8 cpu=10 Cpus_allowed_list:\t0-11\nMoneyVoid rank=9 cpu=2 Cpus_allowed_list:\t0-11\nMoneyVoid rank=3 cpu=11 Cpus_allowed_list:\t0-11\nMoneyVoid rank=11 cpu=4 Cpus_allowed_list:\t0-11\nMoneyVoid rank=4 cpu=11 Cpus_allowed_list:\t0-11\nMoneyVoid rank=5 cpu=1 Cpus_allowed_list:\t0-11\nMoneyVoid rank=10 cpu=11 Cpus_allowed_list:\t0-11"
+    }
+  },
+  "hybrid_launch": {
+    "1x1@block": {
+      "command": "mpiexec -n 1",
+      "ranks_per_node_threads": [
+        1,
+        1
+      ]
+    },
+    "1x6@block": {
+      "command": "mpiexec -n 1",
+      "ranks_per_node_threads": [
+        1,
+        6
+      ]
+    },
+    "1x12@block": {
+      "command": "mpiexec -n 1",
+      "ranks_per_node_threads": [
+        1,
+        12
+      ]
+    }
+  },
+  "program_environment": {}
+}

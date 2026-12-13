@@ -1,0 +1,16 @@
+solve_seconds 0.111034488
+layout 3x4 crossing 0.0129155406292 alignment -1 sweeps 16+1 relabel_rounds 127 nodes 1
+work tree 19206849 push 2721132 switches 1 global_relabels 54 gaps 105 augmentations 169182 orphans 2296214
+stage max/mean seconds: layout+distribute=0.004026173/0.00143320358333 build=0.000957356/0.0007552585 drain=0.038350413/0.0251172405833 relabel=0.076645375/0.0510226725 ghost push=0.01966286/0.00877499666667 flow exchange=0.027261839/0.0133925814167 collect=0.005967969/0.00278073325
+placement rank 0 node 0 pinned cpus 0
+placement rank 1 node 0 pinned cpus 1
+placement rank 2 node 0 pinned cpus 2
+placement rank 3 node 0 pinned cpus 3
+placement rank 4 node 0 pinned cpus 4
+placement rank 5 node 0 pinned cpus 5
+placement rank 6 node 0 pinned cpus 6
+placement rank 7 node 0 pinned cpus 7
+placement rank 8 node 0 pinned cpus 8
+placement rank 9 node 0 pinned cpus 9
+placement rank 10 node 0 pinned cpus 10
+placement rank 11 node 0 pinned cpus 11

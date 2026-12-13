@@ -24,10 +24,33 @@ mpi-opt-test: all
 mpi-opt-clean:
 	$(MAKE) -C mpi-opt clean
 
-# Every program, then a quick local comparison of all three (5 measured runs
-# each, every result checked; see experiments/README.md for Hype).
+# Optimized MPI version with every rank pinned to cores.
+.PHONY: mpi-opt-2 mpi-opt-2-test mpi-opt-2-clean
+mpi-opt-2:
+	$(MAKE) -C mpi-opt-2 all
+
+mpi-opt-2-test: all
+	$(MAKE) -C mpi-opt-2 test
+
+mpi-opt-2-clean:
+	$(MAKE) -C mpi-opt-2 clean
+
+# Optimized MPI + OpenMP version (pinned ranks and threads).
+.PHONY: mpi-opt-3 mpi-opt-3-test mpi-opt-3-clean
+mpi-opt-3:
+	$(MAKE) -C mpi-opt-3 all
+
+mpi-opt-3-test: all
+	$(MAKE) -C mpi-opt-3 test
+
+mpi-opt-3-clean:
+	$(MAKE) -C mpi-opt-3 clean
+
+# Every program, then a quick local comparison of the sequential, AI and
+# optimized versions (5 measured runs each, every result checked; see
+# experiments/README.md for Hype and for the comparison of all versions).
 .PHONY: everything compare
-everything: all mpi mpi-opt
+everything: all mpi mpi-opt mpi-opt-2 mpi-opt-3
 
 compare: everything
 	python3 experiments/benchmark.py --output experiments/results/local-$$(date +%Y%m%d-%H%M%S) \
