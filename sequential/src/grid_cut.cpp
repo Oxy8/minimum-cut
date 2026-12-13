@@ -6,171 +6,207 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <queue>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+namespace {
+
 using Capacity = std::int64_t;
 using Cell = std::array<Capacity, 4>;
 
+constexpr std::int64_t max_cells = 1000000;
+constexpr Capacity max_capacity = 1000000000;
+
 struct Instance {
-    int width, height;
+    int width = 0;
+    int height = 0;
     std::vector<Cell> cells;
 };
 
+std::int64_t read_integer(std::istream& input, const char* field) {
+    std::string token;
+    if (!(input >> token)) throw std::runtime_error(std::string("missing ") + field);
+    std::int64_t value = 0;
+    const char* end = token.data() + token.size();
+    auto parsed = std::from_chars(token.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+        throw std::runtime_error(std::string("invalid integer for ") + field);
+    return value;
+}
+
 Instance read_instance(const char* path) {
     std::ifstream input(path);
-    std::string token;
-    auto integer = [&]() -> std::int64_t {
-        if (!(input >> token)) throw std::runtime_error("missing integer");
-        std::int64_t value;
-        const char* end = token.data() + token.size();
-        auto parsed = std::from_chars(token.data(), end, value);
-        if (parsed.ec != std::errc{} || parsed.ptr != end)
-            throw std::runtime_error("invalid integer");
-        return value;
-    };
-    std::int64_t width = integer(), height = integer();
-    if (width < 1 || width > 1000000 || height < 1 || height > 1000000 / width)
+    if (!input) throw std::runtime_error("cannot open instance file");
+    std::int64_t width = read_integer(input, "width");
+    std::int64_t height = read_integer(input, "height");
+    if (width < 1 || height < 1 || width > max_cells || height > max_cells / width)
         throw std::runtime_error("invalid grid dimensions");
-    Instance instance{int(width), int(height), std::vector<Cell>(width * height)};
-    for (int i = 0; i < width * height; ++i) {
-        Cell& cell = instance.cells[i];
+    Instance instance;
+    instance.width = static_cast<int>(width);
+    instance.height = static_cast<int>(height);
+    instance.cells.resize(static_cast<std::size_t>(width * height));
+    const int cells = static_cast<int>(instance.cells.size());
+    for (int u = 0; u < cells; ++u) {
+        Cell& cell = instance.cells[u];
         for (Capacity& value : cell) {
-            value = integer();
-            if (value < 0 || value > 1000000000) throw std::runtime_error("invalid capacity");
+            value = read_integer(input, "capacity");
+            if (value < 0 || value > max_capacity) throw std::runtime_error("capacity out of range");
         }
-        if ((i % width == width - 1 && cell[2]) || (i / width == height - 1 && cell[3]))
-            throw std::runtime_error("an edge leaves the grid");
+        bool last_column = u % instance.width == instance.width - 1;
+        bool last_row = u / instance.width == instance.height - 1;
+        if ((last_column && cell[2] != 0) || (last_row && cell[3] != 0))
+            throw std::runtime_error("edge leaves the grid");
     }
     std::string extra;
-    if (input >> extra) throw std::runtime_error("unexpected trailing input");
+    if (input >> extra) throw std::runtime_error("unexpected data after the grid");
     return instance;
 }
 
-struct Edge {
-    int to, reverse;
+struct Arc {
+    int to;
+    int reverse;
     Capacity residual;
 };
 
 class Network {
 public:
-    explicit Network(int size) : edges(size) {}
+    explicit Network(int vertices) : arcs(vertices), level(vertices), next(vertices) {}
 
-    int connect(int from, int to, Capacity forward, Capacity backward = 0) {
-        int index = edges[from].size();
-        int reverse = edges[to].size();
-        edges[from].push_back({to, reverse, forward});
-        edges[to].push_back({from, index, backward});
+    int connect(int from, int to, Capacity forward, Capacity backward) {
+        int index = static_cast<int>(arcs[from].size());
+        int reverse = static_cast<int>(arcs[to].size());
+        arcs[from].push_back({to, reverse, forward});
+        arcs[to].push_back({from, index, backward});
         return index;
     }
 
     Capacity max_flow(int source, int sink) {
-        std::vector<int> height(edges.size()), current(edges.size());
-        std::vector<Capacity> excess(edges.size());
-        std::queue<int> active;
-        height[source] = edges.size();
-        auto push = [&](int from, Edge& edge, Capacity amount) {
-            if (edge.to != source && edge.to != sink && excess[edge.to] == 0)
-                active.push(edge.to);
-            edge.residual -= amount;
-            edges[edge.to][edge.reverse].residual += amount;
-            excess[from] -= amount;
-            excess[edge.to] += amount;
-        };
-        for (Edge& edge : edges[source])
-            if (edge.residual > 0) push(source, edge, edge.residual);
-        while (!active.empty()) {
-            int u = active.front();
-            active.pop();
-            while (excess[u] > 0) {
-                if (current[u] == static_cast<int>(edges[u].size())) {
-                    int lowest = 2 * static_cast<int>(edges.size());
-                    for (const Edge& edge : edges[u])
-                        if (edge.residual > 0) lowest = std::min(lowest, height[edge.to]);
-                    height[u] = lowest + 1;
-                    current[u] = 0;
-                    continue;
-                }
-                Edge& edge = edges[u][current[u]];
-                if (edge.residual > 0 && height[u] == height[edge.to] + 1)
-                    push(u, edge, std::min(excess[u], edge.residual));
-                else
-                    ++current[u];
-            }
+        Capacity total = 0;
+        while (assign_levels(source, sink)) {
+            std::fill(next.begin(), next.end(), 0);
+            for (Capacity amount = augment(source, sink); amount > 0; amount = augment(source, sink))
+                total += amount;
         }
-        return excess[sink];
+        return total;
     }
 
-    std::vector<bool> reachable(int source) const {
-        std::vector<bool> seen(edges.size());
+    bool reached(int vertex) const { return level[vertex] >= 0; }
+
+    Capacity residual(int vertex, int index) const { return arcs[vertex][index].residual; }
+
+private:
+    bool assign_levels(int source, int sink) {
+        std::fill(level.begin(), level.end(), -1);
         std::queue<int> pending;
-        seen[source] = true;
+        level[source] = 0;
         pending.push(source);
         while (!pending.empty()) {
             int u = pending.front();
             pending.pop();
-            for (const Edge& edge : edges[u]) {
-                if (edge.residual > 0 && !seen[edge.to]) {
-                    seen[edge.to] = true;
-                    pending.push(edge.to);
+            for (const Arc& arc : arcs[u]) {
+                if (arc.residual > 0 && level[arc.to] < 0) {
+                    level[arc.to] = level[u] + 1;
+                    pending.push(arc.to);
                 }
             }
         }
-        return seen;
+        return level[sink] >= 0;
     }
 
-    Capacity residual(int vertex, int index) const { return edges[vertex][index].residual; }
+    bool admissible(int u, const Arc& arc) const {
+        return arc.residual > 0 && level[arc.to] == level[u] + 1;
+    }
 
-private:
-    std::vector<std::vector<Edge>> edges;
+    Capacity augment(int source, int sink) {
+        path.clear();
+        int u = source;
+        while (u != sink) {
+            const std::vector<Arc>& list = arcs[u];
+            int& i = next[u];
+            while (i < static_cast<int>(list.size()) && !admissible(u, list[i])) ++i;
+            if (i < static_cast<int>(list.size())) {
+                path.push_back(u);
+                u = list[i].to;
+            } else if (path.empty()) {
+                return 0;
+            } else {
+                u = path.back();
+                path.pop_back();
+                ++next[u];
+            }
+        }
+        Capacity amount = std::numeric_limits<Capacity>::max();
+        for (int v : path) amount = std::min(amount, arcs[v][next[v]].residual);
+        for (int v : path) {
+            Arc& arc = arcs[v][next[v]];
+            arc.residual -= amount;
+            arcs[arc.to][arc.reverse].residual += amount;
+        }
+        return amount;
+    }
+
+    std::vector<std::vector<Arc>> arcs;
+    std::vector<int> level;
+    std::vector<int> next;
+    std::vector<int> path;
 };
 
 struct Solution {
-    Capacity value;
-    std::vector<bool> source_side;
+    Capacity value = 0;
+    std::vector<char> side;
     std::vector<Cell> flows;
 };
 
-Solution solve(const Instance& in) {
-    int n = in.cells.size(), source = n, sink = n + 1;
-    Network net(n + 2);
-    std::vector<std::array<int, 4>> index(n);
-    for (int u = 0; u < n; ++u) {
-        const Cell& c = in.cells[u];
-        index[u][0] = net.connect(source, u, c[0]);
-        index[u][1] = net.connect(u, sink, c[1]);
-        if (c[2]) index[u][2] = net.connect(u, u + 1, c[2], c[2]);
-        if (c[3]) index[u][3] = net.connect(u, u + in.width, c[3], c[3]);
+Solution solve(const Instance& instance) {
+    const int cells = static_cast<int>(instance.cells.size());
+    const int source = cells;
+    const int sink = cells + 1;
+    Network network(cells + 2);
+    std::vector<std::array<int, 4>> arc(cells);
+    for (int u = 0; u < cells; ++u) {
+        const Cell& c = instance.cells[u];
+        arc[u][0] = network.connect(source, u, c[0], 0);
+        arc[u][1] = network.connect(u, sink, c[1], 0);
+        if (c[2] > 0) arc[u][2] = network.connect(u, u + 1, c[2], c[2]);
+        if (c[3] > 0) arc[u][3] = network.connect(u, u + instance.width, c[3], c[3]);
     }
-    Capacity value = net.max_flow(source, sink);
-    Solution solution{value, net.reachable(source), std::vector<Cell>(n)};
-    for (int u = 0; u < n; ++u) {
-        for (int k = 0; k < 4; ++k) {
-            if (k < 2 || in.cells[u][k])
-                solution.flows[u][k] = in.cells[u][k] - net.residual(k == 0 ? source : u, index[u][k]);
-        }
+    Solution solution;
+    solution.value = network.max_flow(source, sink);
+    solution.side.resize(cells);
+    solution.flows.resize(cells);
+    for (int u = 0; u < cells; ++u) {
+        const Cell& c = instance.cells[u];
+        solution.side[u] = network.reached(u);
+        solution.flows[u][0] = c[0] - network.residual(source, arc[u][0]);
+        for (int k = 1; k < 4; ++k)
+            if (c[k] > 0) solution.flows[u][k] = c[k] - network.residual(u, arc[u][k]);
     }
     return solution;
 }
 
+}
+
 int main(int argc, char** argv) {
+    std::ios::sync_with_stdio(false);
     try {
         if (argc != 2) throw std::runtime_error("usage: grid_cut INSTANCE");
-        Instance in = read_instance(argv[1]);
-        auto start = std::chrono::steady_clock::now();
-        Solution result = solve(in);
-        std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
-        std::cout << "value " << result.value << "\n";
-        for (size_t u = 0; u < in.cells.size(); ++u) {
-            std::cout << int(result.source_side[u]);
-            for (Capacity f : result.flows[u]) std::cout << ' ' << f;
+        Instance instance = read_instance(argv[1]);
+        const auto start = std::chrono::steady_clock::now();
+        Solution solution = solve(instance);
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+        std::cout << "value " << solution.value << '\n';
+        for (std::size_t u = 0; u < instance.cells.size(); ++u) {
+            std::cout << static_cast<int>(solution.side[u]);
+            for (Capacity flow : solution.flows[u]) std::cout << ' ' << flow;
             std::cout << '\n';
         }
+        std::cout.flush();
         std::cerr << "solve_seconds " << std::setprecision(12) << elapsed.count() << '\n';
     } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
+        std::cerr << "error: " << error.what() << '\n';
         return 1;
     }
 }
