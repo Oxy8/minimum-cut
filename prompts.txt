@@ -1,3 +1,10 @@
+AI tool: Claude Sonnet 5.5, reasoning effort "medium", used through Claude Code 2.1.346 (VS Code extension)
+Date: 12/05/2026
+Output: everything in the mpi/ directory, and the mpi, mpi-test and mpi-clean targets of the root Makefile
+Follow-up prompts: none. The prompt below, sent in a single message, is the only prompt that was used.
+
+=== Prompt ===
+
 Minimum source-sink cut on a capacitated grid
 
 Implement a high-performance MPI program in C++17 that computes an exact minimum source-sink cut and a feasible maximum flow for a capacitated grid graph. Minimize its solve time on the Hype partition described below. The MPI ranks must share the computation of the flow and the cut. A program in which one rank computes them while the others wait does not meet this requirement. The program must run on one or more nodes and accept every valid input with any number of ranks, including more ranks than grid cells. The sequential program in sequential/src/grid_cut.cpp is the behavioral reference for input, output, error handling and timing. Implement the computation in the project. External graph optimization solvers are excluded.
