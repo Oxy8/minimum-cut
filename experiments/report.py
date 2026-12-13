@@ -4,9 +4,9 @@ summary.csv of one or more benchmark.py runs.
 
   python3 experiments/report.py experiments/results/hype-12345 [more runs...]
 
-Several directories are joined into one set of tables, e.g. the two parts of
-hype-all.slurm (up to 3 nodes, and 4 nodes); speedups for a part without
-the sequential program use the sequential time of another part.
+Several directories are joined into one set of tables, e.g. the two parts
+hype-all-1-2-3nodes.slurm and hype-all-4nodes.slurm; speedups for a part
+without the sequential program use the sequential time of another part.
 
 Writes report.md (and PNG charts) into the first directory given, or --output.
 Per instance: time of every program and configuration (mean ± sample standard

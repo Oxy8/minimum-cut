@@ -21,7 +21,7 @@
 # one can run while a fourth node is busy; report.py joins the two folders.
 #
 # Submit from the repository root:
-#   sbatch experiments/hype-all.slurm              # 1x1 to 3x120
+#   sbatch experiments/hype-all-1-2-3nodes.slurm              # 1x1 to 3x120
 #   sbatch experiments/hype-all-4nodes.slurm       # 4x80 and 4x160, later
 #   python3 experiments/report.py experiments/results/hype-all-JOB1 \
 #       experiments/results/hype-all-JOB2 --ratio opt2/opt --ratio opt3/opt2 \
