@@ -15,6 +15,7 @@ partition of the PCAD cluster.
 | `experiments/` | Benchmark, Slurm jobs for Hype, cluster simulator, raw results; see `experiments/README.md`. |
 | `instances/` | Small instances used by the tests. |
 | `prompts.txt` | The prompt that produced `mpi/`, with the tool, its version and the date. |
+| `DEVELOPMENT.md` | How the optimized versions were developed, step by step, with the measurements behind each decision. |
 | `Makefile` | Builds and tests every version. |
 
 ## Requirements
