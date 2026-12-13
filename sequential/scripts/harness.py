@@ -338,6 +338,12 @@ def generate(args):
     generate_instance(args.width, args.height, args.family, args.seed).write(args.output)
 
 
+def check(args):
+    instance = read_instance(args.instance)
+    output = sys.stdin.read() if str(args.result) == "-" else args.result.read_text(encoding="utf-8")
+    print(f"valid certificate with value {verify(instance, output)}")
+
+
 def file_sha256(path):
     with path.open("rb") as stream:
         digest = hashlib.sha256()
@@ -448,6 +454,9 @@ def main():
     single.add_argument("--family", choices=FAMILIES, required=True)
     single.add_argument("--seed", type=int, required=True)
     single.add_argument("--output", type=Path, required=True)
+    certificate = commands.add_parser("check", help="verify a result certificate for an input")
+    certificate.add_argument("instance", type=Path)
+    certificate.add_argument("result", type=Path, help="result file, or - for standard input")
     args = parser.parse_args()
     if args.command in ("test", "benchmark"):
         args.binary = args.binary.resolve()
@@ -457,7 +466,8 @@ def main():
         if any(len(values) != len(set(values)) for values in (args.sizes, args.families, args.seeds)):
             parser.error("sizes, families and seeds must each contain distinct values")
     try:
-        {"test": test, "benchmark": benchmark, "instances": instances, "generate": generate}[args.command](args)
+        handlers = {"test": test, "benchmark": benchmark, "instances": instances, "generate": generate, "check": check}
+        handlers[args.command](args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"harness: {error}\n")
 
