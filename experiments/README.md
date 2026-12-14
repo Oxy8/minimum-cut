@@ -18,6 +18,8 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype-regions.slurm` | Slurm job comparing `opt3` with 1, 2 and 4 regions per thread against `opt2`. |
 | `hype-all-1-2-3nodes.slurm`, `hype-all-4nodes.slurm` | Both comparisons above in one experiment, split into a part on up to 3 nodes and a part on 4. |
 | `hype-followup.slurm` | Slurm job for questions the others leave open: compressed transfers, layouts at 80 ranks, the OpenMP wait policy, one hybrid rank per node, other inputs. |
+| `retry.py`, `hype-retry.slurm` | Reruns the cells that failed in a results folder, with the same settings (see "Runs that hang"). |
+| `hang/where.cpp` | Library preloaded into every rank: on `SIGUSR1` each rank prints the MPI call it is in and for how long. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -44,7 +46,9 @@ of every input), `metadata.json` (versions, `lscpu`, NUMA, network interfaces
 and MPI transports, launch commands, where every rank ran), `stats/` (one extra
 run with `GRID_CUT_STATS=1`: the optimized version's layout, sweeps, engine
 work and time per stage) and, with `--trace`, `traces/` (one traced run per
-configuration).
+configuration). Failed runs, hangs included, are kept in `runs.csv` with
+their error; `--retries`, `--diagnose` and `--cells` deal with them (see "Runs
+that hang" below).
 
 A configuration is `NODESxRANKS`, optionally `@block` or `@cyclic`: how the
 ranks of a node are spread over its two sockets (`--distribution=block:block`
@@ -253,6 +257,76 @@ python3 experiments/report.py $F/seeds --ratio opt3/opt2         # gains over ai
 
 `SEEDS="18 19 20"` changes the seeds of the `seeds` part. Extra arguments
 go to every run of `benchmark.py`, after the part's own options.
+
+Every run gets 300 s (`TIMEOUT`) instead of 900, and a run that fails is tried
+twice more (`RETRIES`). Every MPI run has `hang/libwhere.so` preloaded, so
+a hang reports where each rank waits (see the next section).
+
+## Runs that hang
+
+In `hype-all` job 844908, 6 runs of `opt` and `opt2` on 3 and 4 nodes never
+finished. The same cells took 0.2 to 3 s in their other runs, so each hung
+run was killed after 900 s and its cell was left without a measurement. The
+algorithm does the same work on every run of an input, and `opt` hung where
+`opt2` finished (and the other way round), so the hangs depend on timing.
+Slurm's accounting (`sacct -j 844908`) shows every hung run as a job step
+that started and ran for 15 minutes: the programs were stuck, not `srun`
+waiting to launch them. Where they were stuck, in an MPI call or in the
+program's own code, is what the tools below find out.
+
+**Diagnostics:** `hang/where.cpp` is a library for the MPI profiling interface
+(PMPI). Preloaded into every rank, it records the MPI call the rank is in (or
+last left), since when, and how many calls of each kind it made. The programs
+are unchanged. On `SIGUSR1` every rank prints one line:
+
+```
+where rank 0 hype1 pid 4711: in MPI_Barrier for 297.3 s; call 2, allreduce 0, wait 0, test 0
+where rank 1 hype1 pid 4712: computing for 297.4 s since MPI_Init returned; call 1, allreduce 0, wait 0, test 0
+```
+
+That example is a test program that hangs on purpose. In it, rank 1 never
+reaches the barrier, so the hang is in the program's own code. The lines
+distinguish three cases:
+
+| What the lines show | Where the hang is |
+|---|---|
+| One rank computing for minutes | The program's own code |
+| Ranks with different collective counts | A mismatch: ranks in different calls |
+| All ranks inside MPI with the same counts | The MPI library or the network |
+
+The library costs nothing measurable: `opt2` on 6 ranks took the same time
+with and without it.
+
+**`benchmark.py`:**
+- **`--diagnose LIB`** preloads the library into every rank, and only there:
+  the command becomes `srun ... env LD_PRELOAD=LIB PROGRAM`.
+- **On a timeout,** the run first gets `SIGUSR1`, which `srun` forwards to
+  every rank. Then it gets one `SIGINT`, which makes `srun` print which
+  tasks are still running. Then it is killed, and everything it printed goes
+  to `diagnostics/` of the results folder.
+- **`--retries N`** tries a run again after a timeout, a crash or a launch
+  error, up to N times. A wrong answer is not retried: it is a bug, not bad
+  luck. Every failed attempt stays in `runs.csv`, and the log says `RETRY`
+  for those and `FAILED` only for runs that failed every attempt.
+- **`--cells FILE`** runs only the listed cells.
+
+**Rerunning failed cells:** `retry.py FOLDER` finds the cells of a results
+folder that have an error in `runs.csv` and no row in `summary.csv`. It reruns
+only those, with the programs, settings and launch commands recorded in its
+`metadata.json`, into a new folder. `report.py` then joins the two folders.
+A cell that gave a wrong answer is listed but not rerun.
+
+```sh
+python3 experiments/retry.py experiments/results/hype-all-844908 --dry-run    # what it would rerun
+sbatch --dependency=afterany:844908 experiments/hype-retry.slurm experiments/results/hype-all-844908
+python3 experiments/report.py experiments/results/hype-all-844908 \
+    experiments/results/hype-all-844908-retry-JOBID --ratio opt2/opt --ratio opt3/opt2 \
+    --ratio opt3-k1/opt2 --ratio opt3/opt3-k1 --ratio opt3-k2/opt3-k1
+```
+
+`hype-retry.slurm` gives every run up to 4 attempts of 300 s each, all with
+the diagnostics library. Rerun cells are measured in a later job than the
+rest of their table, with the same binaries.
 
 ## What Hype showed
 

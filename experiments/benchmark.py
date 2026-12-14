@@ -22,6 +22,17 @@ Writes to a new directory:
   traces/        with --trace LIB: one extra unmeasured run of every MPI
                  program under the PMPI tracer of experiments/sim (LIB is its
                  libmpitrace.so built with the same MPI)
+  diagnostics/   standard error of every failed attempt (see below)
+  cells.csv      with --cells: the cells that were run
+
+A run that fails (a timeout, a crash, a launch error) is tried again up to
+--retries times; a wrong answer is not, since it is a bug and not bad luck.
+Every failed attempt stays in runs.csv with its error. A run that times out
+first gets SIGUSR1 and then SIGINT, which srun forwards to every rank and
+answers with the state of every task. With --diagnose LIB (the libwhere.so of
+experiments/hang, built with the same MPI, preloaded into every rank), each
+rank answers SIGUSR1 with the MPI call it is in and for how long. Then the
+run is killed and what it printed goes to diagnostics/.
 
 Examples:
   # local, a quick look (MPICH from .mpi):
@@ -45,6 +56,7 @@ import os
 import platform
 import re
 import shlex
+import signal
 import statistics
 import subprocess
 import sys
@@ -120,22 +132,86 @@ def environment_of(args, name, config, extra=None):
     return environment
 
 
+class RunFailed(ValueError):
+    """A failed run. retry: worth another attempt (a hang, a crash, a launch
+    error), unlike a wrong answer. output: what the run wrote to standard error."""
+
+    def __init__(self, message, retry=True, output=""):
+        super().__init__(message)
+        self.retry = retry
+        self.output = output
+
+
+def stop(process):
+    """Asks a run that hangs where its ranks are, then kills it. SIGUSR1 reaches
+    every rank through the launcher (srun and mpiexec forward it): ranks running
+    with libwhere.so print the MPI call they are in. A first SIGINT makes srun
+    print which tasks are still running. Returns what the run wrote to standard
+    error."""
+    for number, wait in ((signal.SIGUSR1, 5), (signal.SIGINT, 3)):
+        process.send_signal(number)
+        try:
+            return process.communicate(timeout=wait)[1]
+        except subprocess.TimeoutExpired:
+            pass
+    process.kill()
+    return process.communicate()[1]
+
+
 def run_once(command, path, result_path, timeout, environment=None):
-    """Returns (solve_seconds, value, stderr) after checking the certificate."""
+    """Returns (solve_seconds, value, stderr) after checking the certificate;
+    raises RunFailed."""
     with result_path.open("w") as out:
-        result = subprocess.run([*command, str(path)], stdout=out, stderr=subprocess.PIPE, text=True,
-                                timeout=timeout, env=environment)
-    if result.returncode:
-        raise ValueError(f"exit {result.returncode}: {result.stderr.strip()[-500:]}")
-    timing = re.findall(r"^solve_seconds (\S+)$", result.stderr, re.MULTILINE)
+        process = subprocess.Popen([*command, str(path)], stdout=out, stderr=subprocess.PIPE, text=True,
+                                   env=environment)
+        try:
+            stderr = process.communicate(timeout=timeout)[1]
+        except subprocess.TimeoutExpired:
+            raise RunFailed(f"timed out after {timeout:g} s", output=stop(process)) from None
+    if process.returncode:
+        raise RunFailed(f"exit {process.returncode}: {stderr.strip()[-500:]}", output=stderr)
+    timing = re.findall(r"^solve_seconds (\S+)$", stderr, re.MULTILINE)
     if len(timing) != 1:
-        raise ValueError(f"unexpected standard error: {result.stderr.strip()[-500:]}")
+        raise RunFailed(f"unexpected standard error: {stderr.strip()[-500:]}", output=stderr)
     check = subprocess.run([sys.executable, str(HARNESS), "check", str(path), str(result_path)],
                            capture_output=True, text=True)
     if check.returncode:
-        raise ValueError(f"certificate rejected: {check.stderr.strip()}")
+        raise RunFailed(f"certificate rejected: {check.stderr.strip()}", retry=False, output=stderr)
     with result_path.open() as lines:
-        return float(timing[0]), int(lines.readline().split()[1]), result.stderr
+        return float(timing[0]), int(lines.readline().split()[1]), stderr
+
+
+def run_with_retries(args, command, path, result_path, environment, title, tag, record=None, final="FAILED"):
+    """run_once, tried again up to --retries times after a failure worth it.
+    Every failed attempt is printed (RETRY, or `final` for the last), passed to
+    record(message) and its standard error kept in diagnostics/TAG-attemptN.txt.
+    Returns (seconds, value, stderr), or None when every attempt failed."""
+    for attempt in range(1, args.retries + 2):
+        try:
+            return run_once(command, path, result_path, args.timeout, environment)
+        except (OSError, subprocess.SubprocessError, RunFailed) as error:
+            message = str(error)
+            output = getattr(error, "output", "")
+            if output:
+                folder = args.output / "diagnostics"
+                folder.mkdir(exist_ok=True)
+                file = folder / f"{tag}-attempt{attempt}.txt"
+                file.write_text(f"command: {shlex.join([*command, str(path)])}\nerror: {error}\n\n{output}")
+                message += f" [diagnostics/{file.name}]"
+            again = getattr(error, "retry", False) and attempt <= args.retries
+            if record:
+                record(message)
+            print(f"{title}: {'RETRY' if again else final}: {message}", flush=True)
+            if not again:
+                return None
+            args.retried += 1
+
+
+def load_cells(path):
+    """The cells of a --cells file: (instance, program, nodes, ranks, sockets)."""
+    with path.open() as file:
+        return {(r["instance"], r["program"], int(r["nodes"]), int(r["ranks"]), r["sockets"])
+                for r in csv.DictReader(file)}
 
 
 def program(text):
@@ -204,9 +280,25 @@ def main():
     parser.add_argument("--no-reference", action="store_true", help="skip the sequential program")
     parser.add_argument("--stats", action="store_true", help="one extra run per program with GRID_CUT_STATS=1")
     parser.add_argument("--trace", type=Path, help="libmpitrace.so: one extra traced run per program")
+    parser.add_argument("--retries", type=int, default=0,
+                        help="further attempts of a run after a timeout, crash or launch error")
+    parser.add_argument("--diagnose", type=Path,
+                        help="libwhere.so (experiments/hang): preloaded into every rank, so that a run "
+                             "that times out reports where each rank waits")
+    parser.add_argument("--cells", type=Path,
+                        help="CSV of the cells to run (instance, program, nodes, ranks, sockets; program "
+                             "sequential for the reference): only those, e.g. to rerun failures")
     args = parser.parse_args()
     if args.repeats < 5 or args.warmups < 1:
         parser.error("need at least 5 measured runs after at least one warmup")
+    if args.retries < 0:
+        parser.error("--retries must be 0 or more")
+    args.retried = 0
+    if args.diagnose is not None:
+        args.diagnose = args.diagnose.resolve()
+        if not args.diagnose.exists():
+            parser.error(f"missing library: {args.diagnose}")
+    cells = load_cells(args.cells) if args.cells else None
     if not args.programs:
         args.programs = [("ai", (ROOT / "mpi" / "build" / "grid_cut_mpi").resolve()),
                          ("opt", (ROOT / "mpi-opt" / "build" / "grid_cut_mpi_opt").resolve())]
@@ -233,6 +325,17 @@ def main():
         (args.output / "stats").mkdir()
     if args.trace:
         (args.output / "traces").mkdir()
+    if args.cells:
+        (args.output / "cells.csv").write_text(args.cells.read_text())
+
+    def command_of(config, prog, binary, diagnose=True):
+        """Launch prefix and binary; with --diagnose, the binary runs under env
+        LD_PRELOAD=libwhere.so, so that the library is in the ranks only (not in srun)."""
+        preload = ["env", f"LD_PRELOAD={args.diagnose}"] if args.diagnose and diagnose else []
+        return [*launch_prefix(args, config, prog in args.hybrid), *preload, str(binary)]
+
+    def wanted(name, prog, config):
+        return cells is None or (name, prog, config.nodes, config.ranks, config.sockets) in cells
 
     sequential = [*shlex.split(args.sequential_launcher), str(args.reference)]
     metadata = {
@@ -285,6 +388,8 @@ def main():
             for family in args.families:
                 for seed in args.seeds:
                     name = f"{family}-{width}x{height}-s{seed}"
+                    if cells is not None and not any(cell[0] == name for cell in cells):
+                        continue
                     path = inputs / f"{name}.grid"
                     harness.generate_instance(width, height, family, seed).write(path)
                     input_rows.writerow([name, width, height, family, seed,
@@ -306,25 +411,33 @@ def main():
                                     continue
                                 mpi_ranks, _, threads = shape(args, config, prog in args.hybrid)
                                 key = [*head, prog, config.nodes, config.ranks, config.sockets, mpi_ranks, threads]
-                                try:
-                                    seconds, value, _ = run_once(command, path, result_path, args.timeout,
-                                                                 environment)
-                                    if expected is not None and value != expected:
-                                        raise ValueError(f"value {value} differs from {expected}")
-                                    expected = value
-                                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                                    runs.writerow([*key, phase, run, "", "", str(error)])
-                                    print(f"{name} {prog} {config}: FAILED: {error}", flush=True)
+                                title = f"{name} {prog} {config}"
+                                tag = f"{name}-{prog}-{config.nodes}x{config.ranks}-{config.sockets}-run{run}"
+
+                                def record(message):
+                                    runs.writerow([*key, phase, run, "", "", message])
+                                    runs_file.flush()
+
+                                outcome = run_with_retries(args, command, path, result_path, environment, title,
+                                                           tag, record)
+                                if outcome is not None and expected is not None and outcome[1] != expected:
+                                    message = f"value {outcome[1]} differs from {expected}"
+                                    record(message)
+                                    print(f"{title}: FAILED: {message}", flush=True)
+                                    outcome = None
+                                if outcome is None:
                                     failures += 1
                                     broken.add(i)
                                     continue
+                                seconds, value, _ = outcome
+                                expected = value
                                 runs.writerow([*key, phase, run, seconds, value, ""])
                                 runs_file.flush()
                                 if phase == "measured":
                                     samples[i].append(seconds)
                         return samples
 
-                    if not args.no_reference:
+                    if not args.no_reference and wanted(name, "sequential", Config("1x1")):
                         one = Config("1x1")
                         samples = measure([("sequential", one, sequential, None)])[0]
                         if len(samples) == args.repeats:
@@ -334,8 +447,11 @@ def main():
                             print(f"{name} sequential: {sequential_mean:.6f} ± {statistics.stdev(samples):.6f} s",
                                   flush=True)
                     for config in args.configs:
-                        entries = [(prog, config, [*launch_prefix(args, config, prog in args.hybrid), str(binary)],
-                                    environment_of(args, prog, config)) for prog, binary in args.programs]
+                        programs = [(prog, binary) for prog, binary in args.programs if wanted(name, prog, config)]
+                        if not programs:
+                            continue
+                        entries = [(prog, config, command_of(config, prog, binary), environment_of(args, prog, config))
+                                   for prog, binary in programs]
                         samples = measure(entries)
                         means = {entries[i][0]: statistics.mean(s) for i, s in samples.items()
                                  if len(s) == args.repeats}
@@ -355,17 +471,19 @@ def main():
                             print(f"{name} {prog} {config}: {mean:.6f} ± {deviation:.6f} s"
                                   + (f", gain {gain:.2f}x" if gain != "" else ""), flush=True)
                         # Extra runs, not timed for the summary.
-                        for prog, binary in args.programs:
-                            command = [*launch_prefix(args, config, prog in args.hybrid), str(binary)]
+                        for prog, binary in programs:
+                            command = command_of(config, prog, binary)
                             tag = f"{name}-{prog}-{config.nodes}x{config.ranks}-{config.sockets}"
                             if args.stats:
                                 environment = environment_of(args, prog, config, {"GRID_CUT_STATS": "1"})
-                                try:
-                                    _, _, stderr = run_once(command, path, result_path, args.timeout, environment)
-                                    (args.output / "stats" / f"{tag}.txt").write_text(stderr)
-                                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                                    print(f"{tag}: stats run failed: {error}", flush=True)
+                                outcome = run_with_retries(args, command, path, result_path, environment,
+                                                           f"{tag} stats run", f"{tag}-stats",
+                                                           final="stats run failed")
+                                if outcome is not None:
+                                    (args.output / "stats" / f"{tag}.txt").write_text(outcome[2])
                             if args.trace:
+                                # Not under libwhere.so: both wrap the same MPI calls.
+                                command = command_of(config, prog, binary, diagnose=False)
                                 folder = args.output / "traces" / tag
                                 folder.mkdir()
                                 environment = environment_of(args, prog, config, {
@@ -378,7 +496,7 @@ def main():
                     path.unlink()
         result_path.unlink(missing_ok=True)
     inputs.rmdir()
-    print(f"Results in {args.output}; {failures} failed runs")
+    print(f"Results in {args.output}; {failures} failed runs" + (f", {args.retried} retried" if args.retries else ""))
     return 1 if failures else 0
 
 

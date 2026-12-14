@@ -99,6 +99,8 @@ sbatch experiments/hype-all-1-2-3-4nodes.slurm
 # Open questions: compressed transfers, layouts at 80 ranks, OpenMP wait
 # policy, one hybrid rank per node, other inputs (4 nodes, about 5 hours):
 sbatch experiments/hype-followup.slurm
+# Rerun the cells that failed in a results folder (after its job ends):
+sbatch --dependency=afterany:JOBID experiments/hype-retry.slurm experiments/results/hype-all-JOBID
 ```
 
 Results go to `experiments/results/hype-JOBID/`:

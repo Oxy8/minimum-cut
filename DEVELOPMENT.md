@@ -534,6 +534,7 @@ size.
 | `experiments/hype-all-1-2-3nodes.slurm` + `hype-all-4nodes.slurm` | both of the above and the sequential program | up to 3 nodes, then 4 nodes |
 | `experiments/hype-all-1-2-3-4nodes.slurm` | the same as one job | 1x1 to 4x160 |
 | `experiments/hype-followup.slurm` | encoded against plain transfers, forced layouts, the OpenMP wait policy, one hybrid rank per node, seeds 18 and 19 | a few per part, 1x20 to 4x160 |
+| `experiments/hype-retry.slurm` | the cells that failed in another job's folder, rerun | those cells only |
 
 The jobs that need all 4 nodes kept waiting while one node was busy with
 another user's long job. The combined experiment is therefore split into a
@@ -547,6 +548,30 @@ machine only:
 - one hybrid rank per socket rather than per node;
 - seed 17, the only input per family that the timings and the tuning used.
 
+**Runs that hang.** In job 844908 (`hype-all-1-2-3-4nodes.slurm`), 6 runs of
+`opt` and `opt2` on 3 and 4 nodes were killed at the 900 s limit. The same
+cells took 0.2 to 3 s in their other runs.
+- **They hang, they are not slow.** The algorithm does the same work on every
+  run of an input. `opt` hung on noise 3x60, where `opt2` finished, and
+  `opt2` on noise 4x80, where `opt` finished, so the hangs depend on timing.
+- **The programs were stuck, not `srun`.** In `sacct`, every hung run is a job
+  step that started and then ran for 15 minutes.
+- **The MPI code looks correct.** Re-reading it found every send matched by a
+  receive, buffers kept until their sends complete, and the end of each phase
+  decided by a reduction that all ranks share.
+
+So the cause is either the MPI library over TCP, or a race not yet found.
+- **`experiments/hang/where.cpp`** finds out where the ranks wait. It is a PMPI
+  library preloaded into the ranks, so the measured binaries stay unchanged.
+  On `SIGUSR1` each rank prints its current MPI call, for how long, and its
+  call counts.
+- **`benchmark.py`** signals a run that times out before killing it, keeps
+  what it printed (`diagnostics/`), and retries it (`--retries`). It also
+  runs selected cells only (`--cells`).
+- **`experiments/retry.py`** reruns the failed cells of a folder with its
+  recorded settings, and `hype-retry.slurm` runs it on Hype. The follow-up
+  job uses all of this, with 300 s per run.
+
 `hype-versions.slurm` has an optional ablation: `opt3` with 2 regions per
 thread, and unpinned.
 
@@ -555,7 +580,9 @@ Changes to the tools for this:
   - learned hybrid programs (`--hybrid`, `--hybrid-launcher` with
     `--cpus-per-task`, `OMP_NUM_THREADS`);
   - learned per-program variants (`--env NAME:VARIABLE=VALUE`);
-  - records MPI ranks and threads for every run.
+  - records MPI ranks and threads for every run;
+  - retries failed runs, signals hung runs for diagnostics, runs selected
+    cells (`--retries`, `--diagnose`, `--cells`).
 - **`report.py`:**
   - shows every program's gain over the AI version, and pairs such as
     `opt3/opt2`;

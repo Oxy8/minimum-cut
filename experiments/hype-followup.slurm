@@ -29,8 +29,14 @@
 # A configuration NODESxCORES gives every program the same cores, as in
 # hype-versions.slurm. Expect about 5 hours for all parts.
 #
+# Runs that hang: every run gets TIMEOUT seconds, and a run that fails is tried
+# again up to RETRIES times (failed attempts stay in runs.csv). Every MPI run
+# has experiments/hang/libwhere.so preloaded, so a run that times out reports
+# where each rank waits (diagnostics/ of the part's folder).
+#
 # Submit from the repository root:
 #   sbatch experiments/hype-followup.slurm                   # every part
+#   sbatch --dependency=afterany:RETRYJOB experiments/hype-followup.slurm  # after another job
 #   PARTS="encode layout" sbatch --time=02:00:00 experiments/hype-followup.slurm
 #   python3 experiments/report.py experiments/results/hype-followup-JOB/encode \
 #       --baseline opt2                                     # one report per part
@@ -39,6 +45,8 @@
 # Environment variables:
 #   PARTS       the parts to run, in order (default: all, as above)
 #   SEEDS       seeds of the seeds part (default 18 19)
+#   RETRIES     further attempts of a failed run (default 2)
+#   TIMEOUT     per run, in seconds (default 300)
 #   MPI_SETUP   file to source first (module loads, PATH) for the MPI stack
 #   MPI_TYPE    srun --mpi plugin (default pmix_v4)
 #   SRUN_EXTRA  further srun options
@@ -54,6 +62,8 @@ unset OMP_WAIT_POLICY GOMP_SPINCOUNT
 
 # PCAD builds only on compute nodes; this script already runs on one.
 make all mpi mpi-opt-2 mpi-opt-3 || exit 1
+mkdir -p experiments/hang/build
+mpicxx -O2 -std=c++17 -shared -fPIC -o experiments/hang/build/libwhere.so experiments/hang/where.cpp || exit 1
 
 ai=mpi/build/grid_cut_mpi
 opt2=mpi-opt-2/build/grid_cut_mpi_opt2
@@ -69,6 +79,7 @@ common=(
     --hybrid-launcher "$launch --cpus-per-task={cpus_per_task} --cpu-bind={bind} --distribution=block:{sockets} ${SRUN_EXTRA:-}"
     --sequential-launcher "srun --nodes=1 --ntasks=1 --cpu-bind=cores"
     --sizes 512x512 1000x1000 --stats
+    --retries "${RETRIES:-2}" --timeout "${TIMEOUT:-300}" --diagnose experiments/hang/build/libwhere.so
 )
 
 status=0
