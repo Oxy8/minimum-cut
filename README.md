@@ -96,6 +96,9 @@ sbatch experiments/hype-all-1-2-3nodes.slurm
 sbatch experiments/hype-all-4nodes.slurm
 # or, when all 4 nodes are free, both parts as one job (up to 20 hours):
 sbatch experiments/hype-all-1-2-3-4nodes.slurm
+# Open questions: compressed transfers, layouts at 80 ranks, OpenMP wait
+# policy, one hybrid rank per node, other inputs (4 nodes, about 5 hours):
+sbatch experiments/hype-followup.slurm
 ```
 
 Results go to `experiments/results/hype-JOBID/`:

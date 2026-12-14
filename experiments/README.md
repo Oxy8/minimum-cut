@@ -17,6 +17,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype-versions.slurm` | Slurm job comparing `ai`, `opt`, `opt2` and `opt3` on the same cores. |
 | `hype-regions.slurm` | Slurm job comparing `opt3` with 1, 2 and 4 regions per thread against `opt2`. |
 | `hype-all-1-2-3nodes.slurm`, `hype-all-4nodes.slurm` | Both comparisons above in one experiment, split into a part on up to 3 nodes and a part on 4. |
+| `hype-followup.slurm` | Slurm job for questions the others leave open: compressed transfers, layouts at 80 ranks, the OpenMP wait policy, one hybrid rank per node, other inputs. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -211,6 +212,47 @@ a 20-hour limit so that it cannot be cut short:
 ```sh
 sbatch experiments/hype-all-1-2-3-4nodes.slurm
 ```
+
+## Open questions: `hype-followup.slurm`
+
+Some choices made during the optimization rest on the model or on the local
+machine only, where MPI runs in shared memory. `hype-followup.slurm` checks
+them on Hype. Each part is a separate run of `benchmark.py`, with its own
+folder in `experiments/results/hype-followup-JOBID/`. The parts run in the
+order below, cheapest first, so a job cut short still leaves complete parts.
+
+| Part | Programs | Question | Configurations | Runs |
+|---|---|---|---|---|
+| `encode` | `opt2`, `opt2-plain` (`GRID_CUT_ENCODE=never`) | What does compressing the blocks sent to other nodes save over Gigabit Ethernet? The model predicted up to 3.4x on the transfers. | 2x40, 4x80 | 224 |
+| `layout` | `opt2` (the rule), and forced `1x80`, `1x40`, `8x10`, `10x8` (`GRID_CUT_LAYOUT`) | Is the layout rule right at 80 ranks? It picks 80 strips on `bottleneck` and 8x10 on `transit`. Fewer, thicker strips are also tested, since 80 strips of 512x512 took 25 sweeps in phase 2. | 4x80, `bottleneck` and `transit` only | 140 |
+| `wait` | `opt3`, `opt3-passive` (`OMP_WAIT_POLICY=passive`) | Do idle threads that spin slow down the thread working on the same core? | 1x20, 4x80 (one thread per core), 1x40, 4x160 (two) | 448 |
+| `pernode` | `opt2`, `opt3-node` (one rank per node) | Is one hybrid rank per node, with fewer MPI messages, better than one per socket, which keeps each rank's memory on its socket? | 1x20, 2x40, 4x80 | 336 |
+| `seeds` | sequential, `ai`, `opt2`, `opt3` | Do the gains hold on other inputs? The other experiments, and all the tuning, use seed 17 only. | 1x20, 2x40, 4x80, seeds 18 and 19 | 1,104 |
+
+All parts use 512x512 and 1000x1000, and the four families unless noted. Each
+configuration is 1 warmup, 5 measured runs and 1 stats run per program. Most
+of each run's time is the launch and the check of the result (4 to 8 s), so
+the job should take about 5 hours. Its limit is 10 hours.
+
+The `pernode` part needs a separate run of `benchmark.py` because
+`--hybrid-ranks-per-node` applies to every hybrid program. Compare its
+`opt3-node/opt2` ratio with `opt3/opt2` from `hype-all` on the same
+configurations. Each ratio comes from a single job.
+
+```sh
+sbatch experiments/hype-followup.slurm                    # every part
+PARTS="encode layout" sbatch --time=02:00:00 experiments/hype-followup.slurm
+# one report per part:
+F=experiments/results/hype-followup-JOBID
+python3 experiments/report.py $F/encode --baseline opt2-plain   # "opt2 vs opt2-plain": the encoding's gain
+python3 experiments/report.py $F/layout --baseline opt2
+python3 experiments/report.py $F/wait --baseline opt3
+python3 experiments/report.py $F/pernode --baseline opt2
+python3 experiments/report.py $F/seeds --ratio opt3/opt2         # gains over ai, and opt3 over opt2
+```
+
+`SEEDS="18 19 20"` changes the seeds of the `seeds` part. Extra arguments
+go to every run of `benchmark.py`, after the part's own options.
 
 ## What Hype showed
 
