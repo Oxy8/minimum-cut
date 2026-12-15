@@ -68,11 +68,23 @@ mpi-par-test: all
 mpi-par-clean:
 	$(MAKE) -C mpi-par clean
 
+# mpi-opt-2 with a paced collect, a linger before exit and shared memory
+# inside a node: the fixes for what experiments/hype-explain.slurm found.
+.PHONY: mpi-opt-5 mpi-opt-5-test mpi-opt-5-clean
+mpi-opt-5:
+	$(MAKE) -C mpi-opt-5 all
+
+mpi-opt-5-test: all
+	$(MAKE) -C mpi-opt-5 test
+
+mpi-opt-5-clean:
+	$(MAKE) -C mpi-opt-5 clean
+
 # Every program, then a quick local comparison of the sequential, AI and
 # optimized versions (5 measured runs each, every result checked; see
 # experiments/README.md for Hype and for the comparison of all versions).
 .PHONY: everything compare
-everything: all mpi mpi-opt mpi-opt-2 mpi-opt-3 mpi-opt-4 mpi-par
+everything: all mpi mpi-opt mpi-opt-2 mpi-opt-3 mpi-opt-4 mpi-opt-5 mpi-par
 
 compare: everything
 	python3 experiments/benchmark.py --output experiments/results/local-$$(date +%Y%m%d-%H%M%S) \

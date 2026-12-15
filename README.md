@@ -1,6 +1,6 @@
 # Grid minimum cut: sequential, AI-generated MPI and optimized MPI
 
-Seven programs solve the same problem, with the same input, output, errors and
+Eight programs solve the same problem, with the same input, output, errors and
 timing: an exact minimum source-sink cut and a feasible maximum flow on a
 capacitated 4-connected grid. The parallel versions target the `hype`
 partition of the PCAD cluster.
@@ -14,6 +14,7 @@ partition of the PCAD cluster.
 | `mpi-opt-3/` | `mpi-opt-2` plus OpenMP: one rank per socket, its threads balancing the work over regions of its block. |
 | `mpi-opt-4/` | `mpi-opt-3` with two-level labels: MPI label rounds count rank boundaries only, the rank's regions work in memory. For several nodes. |
 | `mpi-par/` | `mpi-opt-2` with the AI version's engine: only the parallel and MPI changes, to measure them apart from the general ones. |
+| `mpi-opt-5/` | `mpi-opt-2` fixed for Hype's network: results sent to rank 0 a few at a time, ranks staying briefly before exit, shared memory inside a node. |
 | `experiments/` | Benchmark, Slurm jobs for Hype, cluster simulator, raw results; see `experiments/README.md`. |
 | `instances/` | Small instances used by the tests. |
 | `prompts.txt` | The prompt that produced `mpi/`, with the tool, its version and the date. |
@@ -40,10 +41,11 @@ make mpi-opt-2        # mpi-opt-2/build/grid_cut_mpi_opt2
 make mpi-opt-3        # mpi-opt-3/build/grid_cut_mpi_opt3 (needs OpenMP: -fopenmp)
 make mpi-opt-4        # mpi-opt-4/build/grid_cut_mpi_opt4 (needs OpenMP: -fopenmp)
 make mpi-par          # mpi-par/build/grid_cut_mpi_par
+make mpi-opt-5        # mpi-opt-5/build/grid_cut_mpi_opt5
 make everything       # all of them
 make test             # sequential tests
 make mpi-test         # AI version: every result checked by harness.py
-make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test, -3-test, -4-test, mpi-par-test)
+make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test to -5-test, mpi-par-test)
 ```
 
 On PCAD, build on a compute node, for example
@@ -57,6 +59,7 @@ mpiexec -n 4 mpi/build/grid_cut_mpi INSTANCE
 mpiexec -n 4 mpi-opt/build/grid_cut_mpi_opt INSTANCE
 srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=40 --cpu-bind=cores mpi-opt/build/grid_cut_mpi_opt INSTANCE
 srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=40 mpi-opt-2/build/grid_cut_mpi_opt2 INSTANCE
+srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=40 mpi-opt-5/build/grid_cut_mpi_opt5 INSTANCE
 OMP_NUM_THREADS=10 srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=4 --ntasks-per-node=2 --cpus-per-task=20 \
     mpi-opt-3/build/grid_cut_mpi_opt3 INSTANCE
 OMP_NUM_THREADS=10 srun -p hype --mpi=pmix_v4 --nodes=4 --ntasks=8 --ntasks-per-node=2 --cpus-per-task=20 \
@@ -85,9 +88,17 @@ Four families are available: `segment`, `noise`, `transit` and `bottleneck`.
 1, 2 and 4 ranks on 256x256 and 512x512 grids. It runs each configuration 5
 times after one warmup and checks every result.
 
-**On Hype**, submit the jobs from the repository root:
+**On Hype**, submit the jobs from the repository root. The final comparison,
+for the report, is the first; the others are the experiments that led to it:
 
 ```sh
+# Final comparison: every version, every input, every shape from 1 core to
+# every hardware thread, plus what each change of mpi-opt-5 is worth.
+# 1 to 3 nodes (about 12 hours), then the 4-node shapes (about 3.5 hours):
+sbatch experiments/hype-final.slurm
+MIN_NODES=4 sbatch --nodes=4 --time=06:00:00 experiments/hype-final.slurm
+# or all of it as one job once 4 nodes are free (about 15 hours):
+sbatch --nodes=4 --time=20:00:00 experiments/hype-final.slurm
 # Quick check of the setup (2 nodes, a few minutes):
 CONFIGS="1x1 1x4 2x40" sbatch --nodes=2 --time=00:30:00 experiments/hype.slurm \
     --sizes 256x256 --families noise

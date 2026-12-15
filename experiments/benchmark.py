@@ -181,14 +181,16 @@ def run_once(command, path, result_path, timeout, environment=None):
         return float(timing[0]), int(lines.readline().split()[1]), stderr
 
 
-def run_with_retries(args, command, path, result_path, environment, title, tag, record=None, final="FAILED"):
-    """run_once, tried again up to --retries times after a failure worth it.
+def run_with_retries(args, command, path, result_path, environment, title, tag, record=None, final="FAILED",
+                     timeout=None):
+    """run_once, tried again up to --retries times after a failure worth it
+    (timeout: seconds per attempt, default --timeout).
     Every failed attempt is printed (RETRY, or `final` for the last), passed to
     record(message) and its standard error kept in diagnostics/TAG-attemptN.txt.
     Returns (seconds, value, stderr), or None when every attempt failed."""
     for attempt in range(1, args.retries + 2):
         try:
-            return run_once(command, path, result_path, args.timeout, environment)
+            return run_once(command, path, result_path, timeout or args.timeout, environment)
         except (OSError, subprocess.SubprocessError, RunFailed) as error:
             message = str(error)
             output = getattr(error, "output", "")
@@ -277,6 +279,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=900, help="per run, in seconds")
+    parser.add_argument("--reference-timeout", type=float,
+                        help="per run of the sequential reference, in seconds (default --timeout)")
     parser.add_argument("--no-reference", action="store_true", help="skip the sequential program")
     parser.add_argument("--stats", action="store_true", help="one extra run per program with GRID_CUT_STATS=1")
     parser.add_argument("--trace", type=Path, help="libmpitrace.so: one extra traced run per program")
@@ -419,7 +423,8 @@ def main():
                                     runs_file.flush()
 
                                 outcome = run_with_retries(args, command, path, result_path, environment, title,
-                                                           tag, record)
+                                                           tag, record, timeout=args.reference_timeout
+                                                           if prog == "sequential" else None)
                                 if outcome is not None and expected is not None and outcome[1] != expected:
                                     message = f"value {outcome[1]} differs from {expected}"
                                     record(message)

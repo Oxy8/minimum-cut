@@ -540,6 +540,7 @@ size.
 | `experiments/hype-opt4.slurm` | `opt4` (two-level labels; 4 and 1 regions per thread; without overlapped rounds) against `opt3` and `opt3-k1` | 1x20, 2x40, 3x60, 4x80, 4x160 |
 | `experiments/hype-par.slurm` | `ai`, `par` (`mpi-opt-2` with the AI engine) and `opt2`; each engine change alone | 1x1 to 3x60 (4x80 on 4 nodes); the engine changes at 1x1 and 1x20 |
 | `experiments/hype-explain.slurm` | MPI transports inside a node, OpenMP loop cost, collect stalls and hangs with their TCP counters, time per MPI call | mostly 3x60 and 3x120 (4x80 on 4 nodes) |
+| `experiments/hype-final.slurm` | every version (sequential to `opt5`), and `opt5` with each fix turned off | 1x1 to 3x120 (4x80, 4x160 on 4 nodes) |
 
 The jobs that need all 4 nodes kept waiting while one node was busy with
 another user's long job. The combined experiment is therefore split into a
@@ -706,7 +707,69 @@ fit the data but had no direct test:
   timeouts, SYN retransmissions, connections reset at close, dropped
   packets.
 
-## 11. Verification throughout
+## 11. What Hype answered, `mpi-opt-5`, and the final run
+
+**Results of the two jobs** (845276 and 845277, 3 nodes; details in
+`experiments/README.md`):
+- **Parallel against engine changes.** With MPI, the parallel and MPI
+  changes give most of the gain over the AI version (geometric mean over the
+  8 inputs):
+
+  | Shape | Parallel (`ai`/`par`) | Engine (`par`/`opt2`) |
+  |---|---|---|
+  | 1x20 | 1.67 | 1.09 |
+  | 2x40 | 1.90 | 1.08 |
+  | 3x60 | 1.53 | 1.06 |
+
+  On Hype as locally, the engine gain comes from the early switch on transit
+  and from one-hop pushes on noise with one rank.
+- **MPI inside a node is slow because of the transport Open MPI picks.** It
+  chooses `cm` with libfabric on the Ethernet card over `ob1`, so shared
+  memory is never used. With `ob1` forced, a label round with 20 ranks on a
+  node takes 6–8 µs instead of 103–140 µs. The solvers gain only 0–9 %,
+  because on one node the rounds are a small share of the time.
+- **The 0.2 s collect stalls come from all ranks sending at once.** At most
+  1, 4 or 16 senders at a time removed every stall (median solve of
+  1000x1000 segment at 3x60: 0.293 s to 0.098 s). The senders retransmitted
+  and rank 0's node received packets out of order, and no card dropped any:
+  the switch did. That the 0.2 s is TCP's minimum retransmission timeout is
+  not shown: the timeout counter rose in only a few stalled runs.
+- **The 1 s stalls are lost connection requests** (one SYN retransmission in
+  each, none elsewhere). They happen only without pinning, for a reason not
+  found.
+- **The hangs come from ranks leaving too early.** 20 of 240 runs hung, none
+  with a 500 ms wait after the final barrier. The guess that the connection
+  reset loses the message is not supported: the reset counters were the same
+  in hung and finished runs.
+- **OpenMP fork and join is not where `opt3-k1`'s time goes.** One loop costs
+  4–5 µs with 10 threads.
+
+**`mpi-opt-5`** is `mpi-opt-2` with the three fixes as defaults (see
+`mpi-opt-5/README.md`):
+- the program asks Open MPI for `ob1`, with shared memory inside a node,
+  before `MPI_Init` (`GRID_CUT_TRANSPORT=default` turns this off);
+- ranks of other nodes send their results to rank 0 at most 4 at a time,
+  under tokens from rank 0 (`GRID_CUT_COLLECT_WINDOW`), while the ranks of
+  rank 0's node send at once, through shared memory;
+- on several nodes every rank stays 500 ms after the final barrier, keeping
+  MPI progressing (`GRID_CUT_FINISH_LINGER_MS`). This is after the timed part.
+
+The window and the wait are the settings measured on Hype (window 4 and
+500 ms). The test suite passes with the defaults, and with 3 fake nodes and a
+window of 1, so that every rank outside "node 0" waits for its token.
+
+**The final run.** `experiments/hype-final.slurm` measures every version
+(sequential, `ai`, `opt`, `opt2`, `opt3`, `opt3-k1`, `opt4`, `opt4-k1`, `par`,
+`opt5`):
+- on the 8 inputs and every shape from 1x1 to 3x120 (4x160 on 4 nodes);
+- in an ablation, with each fix of `opt5` turned off in turn, and the AI
+  version with and without `ob1`.
+
+It runs on 3 nodes now and on the 4-node shapes later (`MIN_NODES=4`), or as
+one job. It replaces `hype-opt4.slurm` for the report: `opt4` and `opt4-k1`
+are part of it.
+
+## 12. Verification throughout
 
 - **Every timed run's result was certified.** Each result checked by
   `harness.py check`; no benchmark had a failed run.
@@ -717,7 +780,8 @@ fit the data but had no direct test:
   - for `opt4`, forced to two levels with 2 and 3 threads per rank, two
     levels without overlapped rounds, and its default (one level locally);
   - for `opt2`, with a collect window of 2; for `par`, its default (the AI
-    engine).
+    engine);
+  - for `opt5`, its defaults, and 3 fake nodes with a window of 1 and no wait.
 - **`mpi/` checked against its recorded checksums** at every milestone. It is
   byte-identical to what the AI generated.
 - **Claims checked against the data before publishing.** Several draft claims
