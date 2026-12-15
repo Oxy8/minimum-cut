@@ -538,6 +538,8 @@ size.
 | `experiments/hype-retry.slurm` | the cells that failed in another job's folder, rerun | those cells only |
 | `experiments/hype-network.slurm` | Open MPI on all networks against the cluster network only: label-round latency, collect stalls, time per sweep | 1x20 to 4x160 |
 | `experiments/hype-opt4.slurm` | `opt4` (two-level labels; 4 and 1 regions per thread; without overlapped rounds) against `opt3` and `opt3-k1` | 1x20, 2x40, 3x60, 4x80, 4x160 |
+| `experiments/hype-par.slurm` | `ai`, `par` (`mpi-opt-2` with the AI engine) and `opt2`; each engine change alone | 1x1 to 3x60 (4x80 on 4 nodes); the engine changes at 1x1 and 1x20 |
+| `experiments/hype-explain.slurm` | MPI transports inside a node, OpenMP loop cost, collect stalls and hangs with their TCP counters, time per MPI call | mostly 3x60 and 3x120 (4x80 on 4 nodes) |
 
 The jobs that need all 4 nodes kept waiting while one node was busy with
 another user's long job. The combined experiment is therefore split into a
@@ -639,7 +641,72 @@ Hype. `experiments/hype-opt4.slurm` measures it (`opt4` with 4 and 1
 regions per thread, and without overlapped rounds, against `opt3` and
 `opt3-k1`, from 1x20 to 4x160). Details: `mpi-opt-4/README.md`.
 
-## 10. Verification throughout
+## 10. Separating the kinds of change, and testing the explanations
+
+**Two kinds of change.** The gain of `mpi-opt` over the AI version mixes:
+- *parallel and MPI changes*: how the work is split over ranks, in what
+  order, and how they communicate (sections 4.1 to 4.14, 6);
+- *general changes* to the engine each rank runs on its block, which would
+  speed up a one-process program too: the early switch to push-relabel on
+  long paths (4.3), one-hop pushes (4.7), lists per height for gaps and
+  partial resets of the global relabel (4.1).
+
+To measure the first kind alone, `mpi-par` is `mpi-opt-2` with the AI
+version's engine. The four general changes are flags in `region.hpp`, off by
+default, each switchable (`GRID_CUT_ENGINE=opt` turns all four on). Checks:
+- with all four on, `mpi-par` does exactly what `mpi-opt-2` does: the same
+  sweeps, label rounds and engine counters on all four families;
+- with the AI engine, 571 results pass the test suite.
+
+Locally (6 cores, 1000x1000, 1 and 4 ranks; table in `mpi-par/README.md`):
+- the engine gain (`par/opt2`: 1.13 and 1.09 on noise, 1.31 and 1.17 on
+  transit, with 1 and 4 ranks) comes from one change per family: one-hop
+  pushes on noise (alone: 1.12 and 1.11), the early switch on transit
+  (alone: 1.29 and 1.20; 1.72 on transit 512x512 with one rank). On segment
+  and bottleneck there is no engine gain. Lists per height and partial
+  resets change nothing measurable;
+- with 4 ranks the parallel and MPI changes give 1.23 to 1.35 on segment,
+  noise and transit, and 21 on bottleneck (the strips);
+- with one rank, `ai/par` is already 1.31 on segment and 1.16 on bottleneck.
+  On segment `par` finishes after its first drain, where the AI version
+  needs a sweep. Pinning is not the reason (`par` unpinned is as fast). The
+  kept changes are not all purely parallel; the parallel gain proper is how
+  `ai/par` grows with the ranks.
+
+`experiments/hype-par.slurm` measures `ai`, `par` and `opt2` from 1x1 to
+3x60, and each engine change added to `par` or taken out of `opt2`, on Hype.
+Both new jobs ask for 3 nodes, because one of the 4 was often busy with
+another user's job; with `sbatch --nodes=4` they add the 4-node shapes.
+
+**Explanations not yet tested.** Several explanations in sections 8 and 9
+fit the data but had no direct test:
+- intra-node MPI is slow (22 µs per round for 2 ranks, 196 µs for 20,
+  against about 2 µs locally with MPICH), maybe because Open MPI sends
+  messages inside a node through TCP;
+- the 0.2 s collect stalls at 4x80 match Linux's minimum TCP retransmission
+  timeout, maybe because 60 remote ranks send to rank 0 at once (TCP incast),
+  and `opt`'s 1 s stalls match TCP's first SYN timeout;
+- the hangs happen only in runs that did not stall, maybe because a rank
+  that exits right after the barrier loses a message a peer still needs;
+- `opt3-k1` at 4x80 spends about 0.5 s on neither work nor round latency.
+
+`experiments/hype-explain.slurm` tests each one (see experiments/README.md,
+"Testing the explanations"). For that:
+- `mpi-opt-2` got two switches, off unless set: `GRID_CUT_COLLECT_WINDOW`
+  limits how many ranks send their block to rank 0 at a time, and
+  `GRID_CUT_FINISH_SLEEP_MS` keeps each rank alive after the final barrier.
+  The test suite passes with a window of 2 (571 results);
+- `hang/where.cpp` learned `WHERE_TIMES`: per rank, the time in each kind
+  of MPI call and the longest single call;
+- `latency/rounds.cpp` learned `ROUNDS_PIN`; `latency/omp_loop.cpp` times
+  one OpenMP loop of `mpi-opt-3` after the master worked alone;
+- `explain/repeat.py` runs a few variants many times, taking turns, and
+  keeps per run the stage times, the longest MPI calls and the change of
+  every node's TCP counters (`explain/netcount.sh`): retransmission
+  timeouts, SYN retransmissions, connections reset at close, dropped
+  packets.
+
+## 11. Verification throughout
 
 - **Every timed run's result was certified.** Each result checked by
   `harness.py check`; no benchmark had a failed run.
@@ -648,7 +715,9 @@ regions per thread, and without overlapped rounds, against `opt3` and
   - with `GRID_CUT_FAKE_NODES` (2 or 3) and `GRID_CUT_ENCODE=always`;
   - for `opt3`, with 2 and 3 threads per rank;
   - for `opt4`, forced to two levels with 2 and 3 threads per rank, two
-    levels without overlapped rounds, and its default (one level locally).
+    levels without overlapped rounds, and its default (one level locally);
+  - for `opt2`, with a collect window of 2; for `par`, its default (the AI
+    engine).
 - **`mpi/` checked against its recorded checksums** at every milestone. It is
   byte-identical to what the AI generated.
 - **Claims checked against the data before publishing.** Several draft claims

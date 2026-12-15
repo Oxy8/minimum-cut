@@ -1,6 +1,6 @@
 # Grid minimum cut: sequential, AI-generated MPI and optimized MPI
 
-Five programs solve the same problem, with the same input, output, errors and
+Seven programs solve the same problem, with the same input, output, errors and
 timing: an exact minimum source-sink cut and a feasible maximum flow on a
 capacitated 4-connected grid. The parallel versions target the `hype`
 partition of the PCAD cluster.
@@ -13,6 +13,7 @@ partition of the PCAD cluster.
 | `mpi-opt-2/` | `mpi-opt` with every rank pinned to cores, which Slurm on Hype does not do. |
 | `mpi-opt-3/` | `mpi-opt-2` plus OpenMP: one rank per socket, its threads balancing the work over regions of its block. |
 | `mpi-opt-4/` | `mpi-opt-3` with two-level labels: MPI label rounds count rank boundaries only, the rank's regions work in memory. For several nodes. |
+| `mpi-par/` | `mpi-opt-2` with the AI version's engine: only the parallel and MPI changes, to measure them apart from the general ones. |
 | `experiments/` | Benchmark, Slurm jobs for Hype, cluster simulator, raw results; see `experiments/README.md`. |
 | `instances/` | Small instances used by the tests. |
 | `prompts.txt` | The prompt that produced `mpi/`, with the tool, its version and the date. |
@@ -38,10 +39,11 @@ make mpi-opt          # mpi-opt/build/grid_cut_mpi_opt
 make mpi-opt-2        # mpi-opt-2/build/grid_cut_mpi_opt2
 make mpi-opt-3        # mpi-opt-3/build/grid_cut_mpi_opt3 (needs OpenMP: -fopenmp)
 make mpi-opt-4        # mpi-opt-4/build/grid_cut_mpi_opt4 (needs OpenMP: -fopenmp)
+make mpi-par          # mpi-par/build/grid_cut_mpi_par
 make everything       # all of them
 make test             # sequential tests
 make mpi-test         # AI version: every result checked by harness.py
-make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test, -3-test, -4-test)
+make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test, -3-test, -4-test, mpi-par-test)
 ```
 
 On PCAD, build on a compute node, for example
@@ -108,6 +110,13 @@ sbatch experiments/hype-followup.slurm
 sbatch experiments/hype-network.slurm
 # mpi-opt-4 (two-level labels) against mpi-opt-3, 1 to 4 nodes (about 2.5 hours):
 sbatch experiments/hype-opt4.slurm
+# Parallel changes against general ones: ai, mpi-par and opt2, and each
+# engine change alone (3 nodes, about 2 hours; --nodes=4 adds 4x80):
+sbatch experiments/hype-par.slurm
+# Tests of the open explanations: MPI transport inside a node, OpenMP loop
+# cost, the 0.2 s collect stall and the hangs, time in MPI calls (3 nodes,
+# about 2 hours; --nodes=4 for 4x80):
+sbatch experiments/hype-explain.slurm
 # Rerun the cells that failed in a results folder (after its job ends):
 sbatch --dependency=afterany:JOBID experiments/hype-retry.slurm experiments/results/hype-all-JOBID
 ```

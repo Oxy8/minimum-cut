@@ -53,6 +53,10 @@
 //   GRID_CUT_DEBUG_SWITCH=1  one line per tree search: work, adoption work, augmentations
 //   GRID_CUT_ONE_PER_CORE=1  ranks sharing a core: only one computes
 //   GRID_CUT_BIND=0        no pinning (placement.hpp), for comparison
+//   GRID_CUT_COLLECT_WINDOW=K  at most K ranks send their block to rank 0 at a
+//                          time (rank 0 hands out tokens); default: all at once
+//   GRID_CUT_FINISH_SLEEP_MS=N after the final barrier, wait N ms before
+//                          MPI_Finalize (both for experiments/hype-explain.slurm)
 #include "solver.hpp"
 
 #include "placement.hpp"
@@ -584,7 +588,14 @@ std::vector<std::int32_t> solve_block(MPI_Comm comm, const Layout& layout, int i
 // encoding, is the slow part between nodes. Blocks on rank 0's own node go as
 // plain integers through shared memory, where copying is cheaper than coding.
 
-constexpr int input_tag = 101, result_tag = 102;
+constexpr int input_tag = 101, result_tag = 102, token_tag = 103;
+
+// For experiments (GRID_CUT_COLLECT_WINDOW): how many ranks may send their
+// result block to rank 0 at the same time; 0 means all of them (the default).
+int collect_window() {
+    const char* window = std::getenv("GRID_CUT_COLLECT_WINDOW");
+    return window ? std::max(0, std::atoi(window)) : 0;
+}
 constexpr std::size_t max_bytes_per_cell = 20;  // 4 or 5 values of at most 5 bytes
 
 inline std::uint8_t* put(std::uint8_t* out, std::uint32_t value) {
@@ -697,7 +708,9 @@ void collect(MPI_Comm workers, const Layout& layout, int width, int height, int 
     const int active = layout.columns * layout.rows;
     const Block mine = block_of(index, layout, width, height);
     const std::size_t cells = static_cast<std::size_t>(mine.width) * mine.height;
+    const int window = collect_window();
     if (index != 0) {
+        if (window > 0) MPI_Recv(nullptr, 0, MPI_BYTE, 0, token_tag, workers, MPI_STATUS_IGNORE);
         if (encoded[index]) {
             std::unique_ptr<std::uint8_t[]> bytes(new std::uint8_t[cells * max_bytes_per_cell]);
             std::uint8_t* out = bytes.get();
@@ -741,11 +754,18 @@ void collect(MPI_Comm workers, const Layout& layout, int width, int height, int 
                 plain_at += n * result_fields;
             }
         }
+    // With a window, the first `window` senders get a token now, and each
+    // block that arrives lets the next sender go.
+    if (window > 0)
+        for (std::size_t j = 0; j < order.size() && j < static_cast<std::size_t>(window); ++j)
+            MPI_Send(nullptr, 0, MPI_BYTE, order[j], token_tag, workers);
     for (int y = 0; y < mine.height; ++y)
         std::copy_n(&local[static_cast<std::size_t>(y) * mine.width * result_fields], mine.width * result_fields,
                     row_of(result.cells.data(), width, mine, result_fields, y));
     for (std::size_t j = 0; j < order.size(); ++j) {
         MPI_Wait(&requests[j], MPI_STATUS_IGNORE);
+        if (window > 0 && j + window < order.size())
+            MPI_Send(nullptr, 0, MPI_BYTE, order[j + window], token_tag, workers);
         const int k = order[j];
         const Block b = block_of(k, layout, width, height);
         if (encoded[k]) {
@@ -924,11 +944,13 @@ void report_placement(const Context& context) {
 void finish(const Context& context) {
     MPI_Request request;
     MPI_Ibarrier(context.comm, &request);
-    for (int done = 0;;) {
+    for (int done = 0; !done;) {
         MPI_Test(&request, &done, MPI_STATUS_IGNORE);
-        if (done) return;
-        usleep(100);
+        if (!done) usleep(100);
     }
+    // For experiments: stay alive a while after the barrier, so that TCP can
+    // still resend a lost packet of it before this process exits.
+    if (const char* wait = std::getenv("GRID_CUT_FINISH_SLEEP_MS")) usleep(1000 * std::max(0, std::atoi(wait)));
 }
 
 Result solve(const Context& context, int width, int height, const std::vector<std::int32_t>& capacities) {

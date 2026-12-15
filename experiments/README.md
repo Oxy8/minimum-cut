@@ -10,6 +10,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `mpi-opt-2/` | `mpi-opt` with every rank pinned to cores | `opt2` |
 | `mpi-opt-3/` | `mpi-opt-2` plus OpenMP: one rank per socket, threads over regions | `opt3` |
 | `mpi-opt-4/` | `mpi-opt-3` with two-level labels: MPI label rounds across ranks only | `opt4` |
+| `mpi-par/` | `mpi-opt-2` with the AI version's engine: the parallel and MPI changes only | `par` |
 
 | File | What it is |
 |---|---|
@@ -20,10 +21,16 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype-all-1-2-3nodes.slurm`, `hype-all-4nodes.slurm` | Both comparisons above in one experiment, split into a part on up to 3 nodes and a part on 4. |
 | `hype-followup.slurm` | Slurm job for questions the others leave open: compressed transfers, layouts at 80 ranks, the OpenMP wait policy, one hybrid rank per node, other inputs. |
 | `retry.py`, `hype-retry.slurm` | Reruns the cells that failed in a results folder, with the same settings (see "Runs that hang"). |
-| `hang/where.cpp` | Library preloaded into every rank: on `SIGUSR1` each rank prints the MPI call it is in and for how long. |
+| `hang/where.cpp` | Library preloaded into every rank: on `SIGUSR1` each rank prints the MPI call it is in and for how long; with `WHERE_TIMES=1`, the time it spent in each kind of MPI call. |
 | `hype-opt4.slurm` | Slurm job comparing `opt4` with `opt3` (4 and 1 regions per thread) from 1 to 4 nodes. |
 | `hype-network.slurm` | Slurm job on what limits 3 and 4 nodes: the network Open MPI uses, the cost of a label round, the collect stalls, the time per sweep. |
-| `latency/rounds.cpp` | Times one label round (neighbour exchange and 3-int reduction) with no solver work. |
+| `latency/rounds.cpp` | Times one label round (neighbour exchange and 3-int reduction) with no solver work; `ROUNDS_PIN=1` pins the ranks. |
+| `latency/omp_loop.cpp` | Times one OpenMP loop of `mpi-opt-3` after the master thread worked alone for a while. |
+| `hype-par.slurm` | Slurm job separating the parallel and MPI changes from the general ones: `ai`, `par` and `opt2`, and each engine change alone. |
+| `hype-explain.slurm` | Slurm job testing the open explanations: MPI inside a node, OpenMP loop cost, the 0.2 s collect stall, the hangs, time in MPI calls. |
+| `explain/repeat.py` | Runs a few variants many times, taking turns, with stage times, time per MPI call and the nodes' TCP counters per run. |
+| `explain/summarize.py` | Report of a `repeat.py` folder: stalls, hangs and counters per variant, stalled against other runs, time per MPI call. |
+| `explain/netcount.sh` | Prints one node's TCP and network-card counters (run before and after each run by `repeat.py`). |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -335,6 +342,67 @@ NET=192.168.30.0/24 sbatch experiments/hype-opt4.slurm      # if hype-network sh
 python3 experiments/report.py experiments/results/hype-opt4-JOBID --baseline opt3-k1 \
     --ratio opt4/opt3 --ratio opt4-k1/opt4 --ratio opt4/opt4-sync
 ```
+
+## Parallel against general changes: `hype-par.slurm`
+
+`mpi-opt` changed two kinds of thing in the AI version: the parallel program
+(how the work is split, ordered and communicated) and the engine that each
+rank runs on its block (which would speed up a one-process program too).
+`mpi-par` is `mpi-opt-2` with the AI version's engine (see
+`mpi-par/README.md`), so the job separates them on the same cores:
+
+| Part | Programs | Configurations |
+|---|---|---|
+| `main` | `ai`, `par`, `opt2` | 1x1, 1x20, 2x40, 3x60 (and 4x80 with `sbatch --nodes=4`) |
+| `engine` | `par`; `par+switch`, `par+onehop`, `par+gap`, `par+resets` (one engine change added); `opt2-switch`, ... (one taken out of `opt2`'s engine); `par-opt` (all four, the same as `opt2`) | 1x1, 1x20 |
+
+All on the 8 inputs of `hype-all`, with stats runs (sweeps, label rounds,
+work of each engine). `ai`/`par` is the gain of the parallel and MPI changes,
+`par`/`opt2` the gain of the engine changes on top of them; at 1x1 there is
+no parallelism, so it shows what the engine changes do alone.
+
+```sh
+sbatch experiments/hype-par.slurm                           # about 2 hours, 3 nodes
+sbatch --nodes=4 experiments/hype-par.slurm                 # adds 4x80
+python3 experiments/report.py experiments/results/hype-par-JOBID/main --baseline ai --ratio par/opt2
+python3 experiments/report.py experiments/results/hype-par-JOBID/engine --baseline par
+```
+
+## Testing the explanations: `hype-explain.slurm`
+
+What earlier jobs left as explanations without a test, and what the job does
+about each (folders in `experiments/results/hype-explain-JOBID/`). It asks
+for 3 nodes, and its shapes follow the node count: one rank per core on
+every node is 3x60 (4x80 with `sbatch --nodes=4`). In `hype-all`, `opt2`
+stalled in about a quarter of its runs at 3x60, half at 3x120 and at 4x80;
+hangs came mostly at 4x80.
+
+| Question | Explanation to test | Part | It holds if |
+|---|---|---|---|
+| Why is MPI slow inside one node (22 µs per round for 2 ranks, 196 µs for 20)? | Messages inside a node go through TCP instead of shared memory (`vader`) | `transport`: `rounds` with Open MPI's default, with `ob1`+`vader` forced, with TCP only, with UCX and under `mpirun`; pinned and not; the solvers with each transport that works | `default` matches `tcp` inside a node and `ob1` is several times faster; `select-1x2.txt` shows `vader` failing |
+| Why do 0.2 s stalls hit the collect stage of `opt2` on 3 and 4 nodes? | TCP incast: the ranks of the other nodes (40 at 3x60, 60 at 4x80) send their blocks to rank 0 at the same moment, the switch drops packets, and a sender with too few packets in flight for a fast retransmit waits for Linux's minimum retransmission timeout (`RtoMin`, 200 ms) | `delay/collect` and `delay/big`: `opt2` with at most 1, 4 or 16 senders at a time (`GRID_CUT_COLLECT_WINDOW`), and with fewer and more ranks (3x15, 3x30, 3x120 on 3 nodes) | the windows remove the stalls; `TCPTimeouts` rise in stalled runs only; fewer senders stall less often, more senders more often |
+| Why does `opt` stall 1 s instead? | A lost connection request: 1 s is TCP's first SYN retransmission timeout | `delay/collect`: `opt`, and `opt2` unpinned (`GRID_CUT_BIND=0`) | `TCPSynRetrans` or `ListenDrops` rise in `opt`'s stalled runs |
+| Why do about 5 % of the 512² runs at 4x80 hang in the final barrier, and only runs that did not stall? | A rank that completed the barrier exits, and a message a peer still needs is lost with it: dropped in the burst of barrier messages, and never resent because the exiting rank's connection is reset (Linux resets a socket closed with unread data) | `delay/hang`: 120 runs each of `opt2`, `opt2` with window 4, `opt2` staying alive 500 ms after the barrier (`GRID_CUT_FINISH_SLEEP_MS`), and both; at 3x120 on 3 nodes (the most ranks on other nodes than rank 0's), at 4x80 on 4 | no hangs with the wait; hung runs show `TCPAbortOnClose` or `OutRsts` rising; the window (no stall) hangs at least as often. If plain `opt2` does not hang, the test says nothing |
+| Where do `opt3-k1`'s 0.5 s at 4x80 go, beyond its work and its label rounds? (profiled at 3x60 on 3 nodes) | Waiting for the slowest rank in each round, or OpenMP fork and join | `profile` (time per MPI call, `WHERE_TIMES`) and `omp` (`latency/omp_loop.cpp`) | the `omp` loop cost times the loops per run is far below 0.5 s, and the profile puts the time in `MPI_Allreduce`/`MPI_Waitall` |
+
+`repeat.py` runs the variants of each folder in turn (so a slow drift of the
+machine hits all alike), keeps per run the stage times, the longest call of
+each MPI kind on every rank, and the change of every node's TCP counters
+(`netcount.sh` before and after), and `summarize.py` writes `report.md`. The
+`delay/hang` runs have no stats and no `WHERE_TIMES`, as the runs that hung in
+`hype-network`; a stall then shows as a solve time 0.1 s over the fastest run.
+
+```sh
+sbatch experiments/hype-explain.slurm                       # about 2 hours, 3 nodes
+sbatch --nodes=4 experiments/hype-explain.slurm             # the same at 4x80, as hype-network
+PARTS="transport omp" sbatch --time=01:00:00 experiments/hype-explain.slurm
+F=experiments/results/hype-explain-JOBID
+cat $F/delay/collect/report.md $F/delay/hang/report.md
+python3 experiments/report.py $F/transport/solver --baseline opt2
+```
+
+Both switches of `mpi-opt-2` used here are off unless set, so its measured
+behaviour is unchanged.
 
 ## Runs that hang
 

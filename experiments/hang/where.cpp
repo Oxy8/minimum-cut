@@ -13,6 +13,14 @@
 // network. srun forwards SIGUSR1 to every task (mpiexec too); benchmark.py
 // sends it to a run that times out, before killing the run.
 //
+// With WHERE_TIMES=1 every rank also prints, when it enters MPI_Finalize, how
+// long it spent in each kind of MPI call since MPI_Init returned:
+//   where_times rank 5 hype1 seconds 1.4021 outside 0.3012 | MPI_Allreduce 2015 0.8123 0.0021 | ...
+// (calls, total seconds and the longest single call). "outside" is the time
+// in none of them: computing, or sleeping between the MPI_Test calls of a
+// polling loop; "MPI_Test loop" is the time from the first unfinished test of
+// such a loop to the test that finished it.
+//
 // The cost is a few relaxed atomic stores and two clock reads per MPI call.
 // Build with the MPI of the programs:
 //   mpicxx -O2 -std=c++17 -shared -fPIC -o experiments/hang/build/libwhere.so experiments/hang/where.cpp
@@ -25,12 +33,28 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 
 namespace {
 
 constexpr auto relaxed = std::memory_order_relaxed;
+
+enum Kind {
+    INIT, INIT_THREAD, FINALIZE, SEND, RECV, ISEND, IRECV, SENDRECV, WAIT, WAITALL, TEST, BARRIER, IBARRIER, BCAST, ALLREDUCE,
+    IALLREDUCE, REDUCE, GATHER, GATHERV, SCATTERV, ALLGATHER, COMM_SPLIT, COMM_SPLIT_TYPE, COMM_FREE,
+    TEST_LOOP,  // not a call: a polling loop of MPI_Test, first unfinished test to the finishing one
+    KINDS
+};
+const char* const kind_names[KINDS] = {
+    "MPI_Init", "MPI_Init_thread", "MPI_Finalize", "MPI_Send", "MPI_Recv", "MPI_Isend", "MPI_Irecv", "MPI_Sendrecv", "MPI_Wait",
+    "MPI_Waitall", "MPI_Test", "MPI_Barrier", "MPI_Ibarrier", "MPI_Bcast", "MPI_Allreduce", "MPI_Iallreduce",
+    "MPI_Reduce", "MPI_Gather", "MPI_Gatherv", "MPI_Scatterv", "MPI_Allgather", "MPI_Comm_split",
+    "MPI_Comm_split_type", "MPI_Comm_free", "MPI_Test loop"};
+std::atomic<std::int64_t> kind_calls[KINDS], kind_ns[KINDS], kind_longest[KINDS];
+std::atomic<std::int64_t> started_at{0};  // when MPI_Init returned
+std::atomic<std::int64_t> poll_began{0};  // first unfinished MPI_Test of the current loop
 
 std::atomic<const char*> name{"start"};    // the current or last MPI call
 std::atomic<const char*> detail{nullptr};  // what `value` counts, e.g. "peer"
@@ -140,28 +164,63 @@ __attribute__((constructor)) void begin() {
     listen();
 }
 
+void account(Kind kind, std::int64_t ns) {
+    kind_calls[kind].fetch_add(1, relaxed);
+    kind_ns[kind].fetch_add(ns, relaxed);
+    if (ns > kind_longest[kind].load(relaxed)) kind_longest[kind].store(ns, relaxed);
+}
+
 // Marks one MPI call from its start to its end.
 struct Call {
-    Call(const char* call, const char* what = nullptr, long how_many = 0) {
-        name.store(call, relaxed);
+    Call(Kind which, const char* what = nullptr, long how_many = 0) : kind(which), begin(now()) {
+        name.store(kind_names[which], relaxed);
         detail.store(what, relaxed);
         value.store(how_many, relaxed);
         polling.store(0, relaxed);
-        since.store(now(), relaxed);
+        since.store(begin, relaxed);
         inside.store(1, relaxed);
         calls.fetch_add(1, relaxed);
     }
     ~Call() {
+        const std::int64_t end = now();
         inside.store(0, relaxed);
-        since.store(now(), relaxed);
+        since.store(end, relaxed);
+        account(kind, end - begin);
     }
+    const Kind kind;
+    const std::int64_t begin;
 };
+
+// WHERE_TIMES: one line per rank with the time spent in each kind of call.
+void report_times() {
+    if (!std::getenv("WHERE_TIMES")) return;
+    const std::int64_t total = now() - started_at.load(relaxed);
+    std::int64_t inside_ns = 0;
+    for (int k = 0; k < KINDS; ++k)
+        if (k != INIT && k != INIT_THREAD && k != FINALIZE && k != TEST_LOOP) inside_ns += kind_ns[k].load(relaxed);
+    char line[4096];
+    int n = std::snprintf(line, sizeof line, "where_times rank %d %s seconds %.6f outside %.6f", rank.load(relaxed),
+                          host, total * 1e-9, (total - inside_ns) * 1e-9);
+    for (int k = 0; k < KINDS; ++k) {
+        if (k == INIT || k == INIT_THREAD || k == FINALIZE || kind_calls[k].load(relaxed) == 0) continue;
+        if (n < 0 || n >= static_cast<int>(sizeof line) - 100) break;
+        n += std::snprintf(line + n, sizeof line - n, " | %s %lld %.6f %.6f", kind_names[k],
+                           static_cast<long long>(kind_calls[k].load(relaxed)), kind_ns[k].load(relaxed) * 1e-9,
+                           kind_longest[k].load(relaxed) * 1e-9);
+    }
+    if (n < 0) return;
+    if (n >= static_cast<int>(sizeof line) - 1) n = sizeof line - 2;
+    line[n++] = '\n';
+    ssize_t ignored = write(STDERR_FILENO, line, n);
+    (void)ignored;
+}
 
 void started() {
     int world = -1;
     PMPI_Comm_rank(MPI_COMM_WORLD, &world);
     rank.store(world, relaxed);
     listen();  // in case the MPI library installed its own handler
+    started_at.store(now(), relaxed);
 }
 
 }  // namespace
@@ -171,7 +230,7 @@ extern "C" {
 int MPI_Init(int* argc, char*** argv) {
     int rc;
     {
-        Call call("MPI_Init");
+        Call call(INIT);
         rc = PMPI_Init(argc, argv);
     }
     started();
@@ -181,7 +240,7 @@ int MPI_Init(int* argc, char*** argv) {
 int MPI_Init_thread(int* argc, char*** argv, int required, int* provided) {
     int rc;
     {
-        Call call("MPI_Init_thread");
+        Call call(INIT_THREAD);
         rc = PMPI_Init_thread(argc, argv, required, provided);
     }
     started();
@@ -189,45 +248,46 @@ int MPI_Init_thread(int* argc, char*** argv, int required, int* provided) {
 }
 
 int MPI_Finalize(void) {
-    Call call("MPI_Finalize");
+    report_times();
+    Call call(FINALIZE);
     return PMPI_Finalize();
 }
 
 int MPI_Send(const void* buf, int count, MPI_Datatype type, int dest, int tag, MPI_Comm comm) {
-    Call call("MPI_Send", "peer", dest);
+    Call call(SEND, "peer", dest);
     return PMPI_Send(buf, count, type, dest, tag, comm);
 }
 
 int MPI_Recv(void* buf, int count, MPI_Datatype type, int source, int tag, MPI_Comm comm, MPI_Status* status) {
-    Call call("MPI_Recv", "peer", source);
+    Call call(RECV, "peer", source);
     return PMPI_Recv(buf, count, type, source, tag, comm, status);
 }
 
 int MPI_Isend(const void* buf, int count, MPI_Datatype type, int dest, int tag, MPI_Comm comm, MPI_Request* request) {
-    Call call("MPI_Isend", "peer", dest);
+    Call call(ISEND, "peer", dest);
     return PMPI_Isend(buf, count, type, dest, tag, comm, request);
 }
 
 int MPI_Irecv(void* buf, int count, MPI_Datatype type, int source, int tag, MPI_Comm comm, MPI_Request* request) {
-    Call call("MPI_Irecv", "peer", source);
+    Call call(IRECV, "peer", source);
     return PMPI_Irecv(buf, count, type, source, tag, comm, request);
 }
 
 int MPI_Sendrecv(const void* sendbuf, int sendcount, MPI_Datatype sendtype, int dest, int sendtag, void* recvbuf,
                  int recvcount, MPI_Datatype recvtype, int source, int recvtag, MPI_Comm comm, MPI_Status* status) {
-    Call call("MPI_Sendrecv", "peer", dest);
+    Call call(SENDRECV, "peer", dest);
     return PMPI_Sendrecv(sendbuf, sendcount, sendtype, dest, sendtag, recvbuf, recvcount, recvtype, source, recvtag,
                          comm, status);
 }
 
 int MPI_Wait(MPI_Request* request, MPI_Status* status) {
-    Call call("MPI_Wait");
+    Call call(WAIT);
     waits.fetch_add(1, relaxed);
     return PMPI_Wait(request, status);
 }
 
 int MPI_Waitall(int count, MPI_Request requests[], MPI_Status statuses[]) {
-    Call call("MPI_Waitall", "requests", count);
+    Call call(WAITALL, "requests", count);
     waits.fetch_add(1, relaxed);
     return PMPI_Waitall(count, requests, statuses);
 }
@@ -237,81 +297,91 @@ int MPI_Waitall(int count, MPI_Request requests[], MPI_Status statuses[]) {
 int MPI_Test(MPI_Request* request, int* flag, MPI_Status* status) {
     const bool again = polling.load(relaxed) != 0;
     const std::int64_t first = since.load(relaxed);
+    const std::int64_t begin = now();
     int rc;
     {
-        Call call("MPI_Test");
+        Call call(TEST);
         tests.fetch_add(1, relaxed);
         rc = PMPI_Test(request, flag, status);
     }
     if (!*flag) {
         if (again) since.store(first, relaxed);
+        else poll_began.store(begin, relaxed);
         polling.store(1, relaxed);
+    } else if (again) {
+        account(TEST_LOOP, now() - poll_began.load(relaxed));
     }
     return rc;
 }
 
+int MPI_Iallreduce(const void* sendbuf, void* recvbuf, int count, MPI_Datatype type, MPI_Op op, MPI_Comm comm,
+                   MPI_Request* request) {
+    Call call(IALLREDUCE, "values", count);
+    return PMPI_Iallreduce(sendbuf, recvbuf, count, type, op, comm, request);
+}
+
 int MPI_Barrier(MPI_Comm comm) {
-    Call call("MPI_Barrier");
+    Call call(BARRIER);
     return PMPI_Barrier(comm);
 }
 
 int MPI_Ibarrier(MPI_Comm comm, MPI_Request* request) {
-    Call call("MPI_Ibarrier");
+    Call call(IBARRIER);
     return PMPI_Ibarrier(comm, request);
 }
 
 int MPI_Bcast(void* buffer, int count, MPI_Datatype type, int root, MPI_Comm comm) {
-    Call call("MPI_Bcast", "root", root);
+    Call call(BCAST, "root", root);
     return PMPI_Bcast(buffer, count, type, root, comm);
 }
 
 int MPI_Allreduce(const void* sendbuf, void* recvbuf, int count, MPI_Datatype type, MPI_Op op, MPI_Comm comm) {
-    Call call("MPI_Allreduce", "values", count);
+    Call call(ALLREDUCE, "values", count);
     allreduces.fetch_add(1, relaxed);
     return PMPI_Allreduce(sendbuf, recvbuf, count, type, op, comm);
 }
 
 int MPI_Reduce(const void* sendbuf, void* recvbuf, int count, MPI_Datatype type, MPI_Op op, int root, MPI_Comm comm) {
-    Call call("MPI_Reduce", "root", root);
+    Call call(REDUCE, "root", root);
     return PMPI_Reduce(sendbuf, recvbuf, count, type, op, root, comm);
 }
 
 int MPI_Gather(const void* sendbuf, int sendcount, MPI_Datatype sendtype, void* recvbuf, int recvcount,
                MPI_Datatype recvtype, int root, MPI_Comm comm) {
-    Call call("MPI_Gather", "root", root);
+    Call call(GATHER, "root", root);
     return PMPI_Gather(sendbuf, sendcount, sendtype, recvbuf, recvcount, recvtype, root, comm);
 }
 
 int MPI_Gatherv(const void* sendbuf, int sendcount, MPI_Datatype sendtype, void* recvbuf, const int recvcounts[],
                 const int displs[], MPI_Datatype recvtype, int root, MPI_Comm comm) {
-    Call call("MPI_Gatherv", "root", root);
+    Call call(GATHERV, "root", root);
     return PMPI_Gatherv(sendbuf, sendcount, sendtype, recvbuf, recvcounts, displs, recvtype, root, comm);
 }
 
 int MPI_Scatterv(const void* sendbuf, const int sendcounts[], const int displs[], MPI_Datatype sendtype,
                  void* recvbuf, int recvcount, MPI_Datatype recvtype, int root, MPI_Comm comm) {
-    Call call("MPI_Scatterv", "root", root);
+    Call call(SCATTERV, "root", root);
     return PMPI_Scatterv(sendbuf, sendcounts, displs, sendtype, recvbuf, recvcount, recvtype, root, comm);
 }
 
 int MPI_Allgather(const void* sendbuf, int sendcount, MPI_Datatype sendtype, void* recvbuf, int recvcount,
                   MPI_Datatype recvtype, MPI_Comm comm) {
-    Call call("MPI_Allgather");
+    Call call(ALLGATHER);
     return PMPI_Allgather(sendbuf, sendcount, sendtype, recvbuf, recvcount, recvtype, comm);
 }
 
 int MPI_Comm_split(MPI_Comm comm, int color, int key, MPI_Comm* newcomm) {
-    Call call("MPI_Comm_split");
+    Call call(COMM_SPLIT);
     return PMPI_Comm_split(comm, color, key, newcomm);
 }
 
 int MPI_Comm_split_type(MPI_Comm comm, int split_type, int key, MPI_Info info, MPI_Comm* newcomm) {
-    Call call("MPI_Comm_split_type");
+    Call call(COMM_SPLIT_TYPE);
     return PMPI_Comm_split_type(comm, split_type, key, info, newcomm);
 }
 
 int MPI_Comm_free(MPI_Comm* comm) {
-    Call call("MPI_Comm_free");
+    Call call(COMM_FREE);
     return PMPI_Comm_free(comm);
 }
 

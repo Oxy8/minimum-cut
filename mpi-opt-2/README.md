@@ -25,6 +25,17 @@ its node, whether it pinned itself, and its CPUs. `GRID_CUT_BIND=0` turns the
 pinning off, for comparison; the program then behaves exactly like
 `mpi-opt`.
 
+Two more switches exist for `experiments/hype-explain.slurm`. Both are off
+unless set, and change nothing else:
+- `GRID_CUT_COLLECT_WINDOW=K`: at most K ranks send their result block to
+  rank 0 at a time. Rank 0 sends a token (an empty message) to the first K
+  senders, and one more each time a block arrives. This tests whether the
+  0.2 s stalls of the collect stage on 4 nodes come from all ranks sending
+  at once.
+- `GRID_CUT_FINISH_SLEEP_MS=N`: after the final barrier, each rank waits N ms
+  before `MPI_Finalize`. This tests whether the rare hangs in that barrier
+  come from ranks exiting too early.
+
 ## Why
 
 Pinning means restricting each process to specific cores. Normally the
