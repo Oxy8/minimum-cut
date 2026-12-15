@@ -535,6 +535,7 @@ size.
 | `experiments/hype-all-1-2-3-4nodes.slurm` | the same as one job | 1x1 to 4x160 |
 | `experiments/hype-followup.slurm` | encoded against plain transfers, forced layouts, the OpenMP wait policy, one hybrid rank per node, seeds 18 and 19 | a few per part, 1x20 to 4x160 |
 | `experiments/hype-retry.slurm` | the cells that failed in another job's folder, rerun | those cells only |
+| `experiments/hype-network.slurm` | Open MPI on all networks against the cluster network only: label-round latency, collect stalls, time per sweep | 1x20 to 4x160 |
 
 The jobs that need all 4 nodes kept waiting while one node was busy with
 another user's long job. The combined experiment is therefore split into a
@@ -571,6 +572,15 @@ So the cause is either the MPI library over TCP, or a race not yet found.
 - **`experiments/retry.py`** reruns the failed cells of a folder with its
   recorded settings, and `hype-retry.slurm` runs it on Hype. The follow-up
   job uses all of this, with 300 s per run.
+
+**Across nodes.** On Hype, every program's best time is on one node (or 2x40).
+On 3 and 4 nodes, label rounds (about 0.5 ms each, and their number grows
+with the number of blocks), collect stalls of 0.2 s or 1 s, and the hangs
+above cost the most. `hype-network.slurm` measures what a round costs with no
+solver work (`experiments/latency/rounds.cpp`), whether the stalls and hangs
+come from Open MPI using the campus network as well as the cluster one, and
+how much of the relabel stage is waiting for the busiest rank (see
+experiments/README.md, "Across nodes").
 
 `hype-versions.slurm` has an optional ablation: `opt3` with 2 regions per
 thread, and unpinned.

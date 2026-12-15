@@ -20,6 +20,8 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype-followup.slurm` | Slurm job for questions the others leave open: compressed transfers, layouts at 80 ranks, the OpenMP wait policy, one hybrid rank per node, other inputs. |
 | `retry.py`, `hype-retry.slurm` | Reruns the cells that failed in a results folder, with the same settings (see "Runs that hang"). |
 | `hang/where.cpp` | Library preloaded into every rank: on `SIGUSR1` each rank prints the MPI call it is in and for how long. |
+| `hype-network.slurm` | Slurm job on what limits 3 and 4 nodes: the network Open MPI uses, the cost of a label round, the collect stalls, the time per sweep. |
+| `latency/rounds.cpp` | Times one label round (neighbour exchange and 3-int reduction) with no solver work. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
 | `sim/mpitrace.cpp` | PMPI tracer: records every MPI call and the CPU time between calls. |
 | `sim/hypesim.py` | Replays such a trace on a modelled cluster (nodes, sockets, network). |
@@ -261,6 +263,50 @@ go to every run of `benchmark.py`, after the part's own options.
 Every run gets 300 s (`TIMEOUT`) instead of 900, and a run that fails is tried
 twice more (`RETRIES`). Every MPI run has `hang/libwhere.so` preloaded, so
 a hang reports where each rank waits (see the next section).
+
+## Across nodes: `hype-network.slurm`
+
+In `hype-all-844908`, the best time of every program and input is on one node
+(or 2x40). Three things hold back 3 and 4 nodes:
+
+- **Collect stalls.** About half the `opt` and `opt2` runs on 2 to 4 nodes
+  wait for one block in the collect stage: about 0.2 s (`opt2`, `ai`) or 1 s
+  (`opt`). The stats files show it as `collect` max against a few ms in the
+  other runs. 0.2 s is Linux's minimum TCP retransmission timeout. `opt3`,
+  with 2 ranks per node, never stalls.
+- **Hangs at the end.** About 0.6 % of the `opt` and `opt2` runs on 2 to 4
+  nodes hang after the result is printed. In the three diagnosed hangs, every
+  rank entered the final `MPI_Ibarrier` and most completed it, but 1 to 3
+  ranks never saw it complete. Working back through the barrier's message
+  pattern, the missing messages were the last ones sent by a rank on a node
+  that had already finished and exited.
+- **Label rounds.** The relabel stage dominates: on transit 1000x1000 at
+  4x80, about 2000 label rounds at about 0.5 ms each. The number of rounds
+  grows with the number of blocks and not with the grid: transit needs 2330
+  rounds at 512x512 and 2015 at 1000x1000, both at 4x80.
+
+Each node has two Ethernet networks up, the cluster's (192.168.30.0/24) and
+the campus's, and nothing restricts Open MPI to the first. The job runs every
+part with Open MPI's choice and with `OMPI_MCA_btl_tcp_if_include` set to the
+cluster network (programs and lines marked `cluster`). Its parts, in
+`experiments/results/hype-network-JOBID/`:
+
+| Part | Runs | Answers |
+|---|---|---|
+| `interfaces` | `ip addr` on every node; Open MPI's TCP log for one message between two nodes | which addresses MPI connects to |
+| `latency` | `latency/rounds.cpp` with the ranks of `opt2` (1x20 to 4x160) and of `opt3` (2 per node) | the cost of a label round with no work, and with the reduction overlapped (`pipelined`) |
+| `network` | `opt2` at 4x80, 30 runs per input (segment and noise, 512 and 1000) | whether the stalls and hangs go away on the cluster network |
+| `sweeps` | `opt2` and `opt3` with one region per thread, 1x20, 2x40 and 4x80, `GRID_CUT_SWEEPS=1` | how much of the relabel stage is waiting for the busiest rank, and how much is waiting for messages |
+
+```sh
+sbatch experiments/hype-network.slurm          # about an hour, 4 nodes
+F=experiments/results/hype-network-JOBID
+python3 experiments/report.py $F/network --baseline opt2
+python3 experiments/report.py $F/sweeps/1node $F/sweeps/nodes --baseline opt2
+```
+
+The `interfaces` part writes the nodes' IP and MAC addresses into the results,
+like `metadata.json`: remove them before committing.
 
 ## Runs that hang
 
