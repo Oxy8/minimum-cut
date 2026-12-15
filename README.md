@@ -12,6 +12,7 @@ partition of the PCAD cluster.
 | `mpi-opt/` | Optimized MPI version. It starts from `mpi/`; `mpi-opt/README.md` describes every change. |
 | `mpi-opt-2/` | `mpi-opt` with every rank pinned to cores, which Slurm on Hype does not do. |
 | `mpi-opt-3/` | `mpi-opt-2` plus OpenMP: one rank per socket, its threads balancing the work over regions of its block. |
+| `mpi-opt-4/` | `mpi-opt-3` with two-level labels: MPI label rounds count rank boundaries only, the rank's regions work in memory. For several nodes. |
 | `experiments/` | Benchmark, Slurm jobs for Hype, cluster simulator, raw results; see `experiments/README.md`. |
 | `instances/` | Small instances used by the tests. |
 | `prompts.txt` | The prompt that produced `mpi/`, with the tool, its version and the date. |
@@ -36,10 +37,11 @@ make mpi              # mpi/build/grid_cut_mpi
 make mpi-opt          # mpi-opt/build/grid_cut_mpi_opt
 make mpi-opt-2        # mpi-opt-2/build/grid_cut_mpi_opt2
 make mpi-opt-3        # mpi-opt-3/build/grid_cut_mpi_opt3 (needs OpenMP: -fopenmp)
+make mpi-opt-4        # mpi-opt-4/build/grid_cut_mpi_opt4 (needs OpenMP: -fopenmp)
 make everything       # all of them
 make test             # sequential tests
 make mpi-test         # AI version: every result checked by harness.py
-make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test, mpi-opt-3-test)
+make mpi-opt-test     # optimized versions: same checks (also mpi-opt-2-test, -3-test, -4-test)
 ```
 
 On PCAD, build on a compute node, for example
@@ -55,6 +57,8 @@ srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=40 --cpu-bind=cores mpi-opt/build/
 srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=40 mpi-opt-2/build/grid_cut_mpi_opt2 INSTANCE
 OMP_NUM_THREADS=10 srun -p hype --mpi=pmix_v4 --nodes=2 --ntasks=4 --ntasks-per-node=2 --cpus-per-task=20 \
     mpi-opt-3/build/grid_cut_mpi_opt3 INSTANCE
+OMP_NUM_THREADS=10 srun -p hype --mpi=pmix_v4 --nodes=4 --ntasks=8 --ntasks-per-node=2 --cpus-per-task=20 \
+    mpi-opt-4/build/grid_cut_mpi_opt4 INSTANCE
 ```
 
 Each program writes the following to standard output:
@@ -102,6 +106,8 @@ sbatch experiments/hype-followup.slurm
 # What limits 3 and 4 nodes: network interfaces, label-round latency,
 # collect stalls, time per sweep (4 nodes, about an hour):
 sbatch experiments/hype-network.slurm
+# mpi-opt-4 (two-level labels) against mpi-opt-3, 1 to 4 nodes (about 2.5 hours):
+sbatch experiments/hype-opt4.slurm
 # Rerun the cells that failed in a results folder (after its job ends):
 sbatch --dependency=afterany:JOBID experiments/hype-retry.slurm experiments/results/hype-all-JOBID
 ```

@@ -9,6 +9,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `mpi-opt/` | Optimized MPI version | `opt` |
 | `mpi-opt-2/` | `mpi-opt` with every rank pinned to cores | `opt2` |
 | `mpi-opt-3/` | `mpi-opt-2` plus OpenMP: one rank per socket, threads over regions | `opt3` |
+| `mpi-opt-4/` | `mpi-opt-3` with two-level labels: MPI label rounds across ranks only | `opt4` |
 
 | File | What it is |
 |---|---|
@@ -20,6 +21,7 @@ Everything needed to compare the versions of the grid minimum cut:
 | `hype-followup.slurm` | Slurm job for questions the others leave open: compressed transfers, layouts at 80 ranks, the OpenMP wait policy, one hybrid rank per node, other inputs. |
 | `retry.py`, `hype-retry.slurm` | Reruns the cells that failed in a results folder, with the same settings (see "Runs that hang"). |
 | `hang/where.cpp` | Library preloaded into every rank: on `SIGUSR1` each rank prints the MPI call it is in and for how long. |
+| `hype-opt4.slurm` | Slurm job comparing `opt4` with `opt3` (4 and 1 regions per thread) from 1 to 4 nodes. |
 | `hype-network.slurm` | Slurm job on what limits 3 and 4 nodes: the network Open MPI uses, the cost of a label round, the collect stalls, the time per sweep. |
 | `latency/rounds.cpp` | Times one label round (neighbour exchange and 3-int reduction) with no solver work. |
 | `report.py` | Tables (and charts, with matplotlib) from one or more results directories. |
@@ -307,6 +309,32 @@ python3 experiments/report.py $F/sweeps/1node $F/sweeps/nodes --baseline opt2
 
 The `interfaces` part writes the nodes' IP and MAC addresses into the results,
 like `metadata.json`: remove them before committing.
+
+## Two-level labels: `hype-opt4.slurm`
+
+`mpi-opt-4` counts only rank boundaries in the labels that need MPI rounds,
+and does the rest inside each rank, in memory (see `mpi-opt-4/README.md`). At
+Hype's 4x80 shape this cuts the MPI label rounds from 1,738 to 427 on transit
+1000x1000 (counted locally), at the cost of extra discharges inside the
+ranks. The job measures whether that pays on Hype:
+
+| Program | Version | Setting |
+|---|---|---|
+| `opt3` | `mpi-opt-3` | 4 regions per thread (best on one node) |
+| `opt3-k1` | `mpi-opt-3` | 1 region per thread (best on 3 and 4 nodes) |
+| `opt4` | `mpi-opt-4` | 4 regions per thread |
+| `opt4-k1` | `mpi-opt-4` | 1 region per thread |
+| `opt4-sync` | `mpi-opt-4` | 4 regions per thread, no overlapped rounds (`GRID_CUT_PIPELINE=0`) |
+
+Configurations: 1x20 (a check: on one node `opt4` runs `opt3`'s sweeps), 2x40,
+3x60, 4x80 and 4x160, on the 8 inputs of `hype-all`.
+
+```sh
+sbatch experiments/hype-opt4.slurm                          # about 2.5 hours, 4 nodes
+NET=192.168.30.0/24 sbatch experiments/hype-opt4.slurm      # if hype-network shows the cluster network helps
+python3 experiments/report.py experiments/results/hype-opt4-JOBID --baseline opt3-k1 \
+    --ratio opt4/opt3 --ratio opt4-k1/opt4 --ratio opt4/opt4-sync
+```
 
 ## Runs that hang
 

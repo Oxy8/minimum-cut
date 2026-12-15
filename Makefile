@@ -46,11 +46,22 @@ mpi-opt-3-test: all
 mpi-opt-3-clean:
 	$(MAKE) -C mpi-opt-3 clean
 
+# MPI + OpenMP with two-level labels: label rounds across ranks only.
+.PHONY: mpi-opt-4 mpi-opt-4-test mpi-opt-4-clean
+mpi-opt-4:
+	$(MAKE) -C mpi-opt-4 all
+
+mpi-opt-4-test: all
+	$(MAKE) -C mpi-opt-4 test
+
+mpi-opt-4-clean:
+	$(MAKE) -C mpi-opt-4 clean
+
 # Every program, then a quick local comparison of the sequential, AI and
 # optimized versions (5 measured runs each, every result checked; see
 # experiments/README.md for Hype and for the comparison of all versions).
 .PHONY: everything compare
-everything: all mpi mpi-opt mpi-opt-2 mpi-opt-3
+everything: all mpi mpi-opt mpi-opt-2 mpi-opt-3 mpi-opt-4
 
 compare: everything
 	python3 experiments/benchmark.py --output experiments/results/local-$$(date +%Y%m%d-%H%M%S) \
