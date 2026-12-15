@@ -17,6 +17,7 @@ Everything needed to compare the versions of the grid minimum cut:
 |---|---|
 | `benchmark.py` | Times the programs on identical inputs and checks every result. |
 | `hype-final.slurm` | The final comparison for the report: every version, input and shape, and what each change of `opt5` is worth. |
+| `hype-check-opt5.slurm` | Short check before the final run (2 nodes, about 20 minutes): does `opt5` get shared memory on Hype (`select.txt`), and how much faster is it than with Open MPI's own transport? |
 | `hype.slurm` | Slurm job for the `hype` partition of PCAD: sequential, `ai` and `opt` (1, 2 and 4 nodes). |
 | `hype-versions.slurm` | Slurm job comparing `ai`, `opt`, `opt2` and `opt3` on the same cores. |
 | `hype-regions.slurm` | Slurm job comparing `opt3` with 1, 2 and 4 regions per thread against `opt2`. |
